@@ -25,8 +25,20 @@ for i in (1,2):
     sources.append({'name':f'Test Camera {i}','id':'color_source_v3','versioned_id':'color_source_v3','settings':{'width':1280,'height':720,'color':0xff3030dd if i==1 else 0xffdd3030}})
     sources.append({'name':f'Test Scene {i}','id':'scene','settings':{'items':[{'name':f'Test Camera {i}','id':i,'visible':True,'pos':{'x':0,'y':0},'scale':{'x':1,'y':1},'rot':0,'align':5}]}})
 put('basic/scenes/HybridTest.json',json.dumps({'name':'HybridTest','current_scene':'Test Scene 1','current_program_scene':'Test Scene 1','scene_order':[{'name':'Test Scene 1'},{'name':'Test Scene 2'}],'sources':sources,'transition_duration':300,'modules':{'scripts-tool':[{'path':str(driver).replace('\\','/'),'settings':{}}]}}))
-for cycle,expected in ((1,'CREATED'),(2,'RESTORED')):
+cycles=[(1,'CREATED'),(2,'RESTORED'),(3,'RESTORED')]
+if os.environ.get('OBS_TEST_MIGRATED'): cycles.append((4,'RESTORED'))
+for cycle,expected in cycles:
+    if cycle == 3:
+        path=cfg/'basic/scenes/HybridTest.json'
+        collection=json.loads(path.read_text(encoding='utf-8-sig'))
+        if baseline_script: break
+        collection['modules']['scripts-tool']=[{'path':driver.as_posix(),'settings':{'transfer_test':True}}]
+        path.write_text(json.dumps(collection),encoding='utf-8')
     if cycle == 2: driver.write_text(current_driver,encoding='utf-8')
+    if cycle == 4:
+        collection=json.loads(Path(os.environ['OBS_TEST_MIGRATED']).read_text(encoding='utf-8-sig'))
+        collection['modules']['scripts-tool'][0]['path']=driver.as_posix()
+        put('basic/scenes/HybridTest.json',json.dumps(collection))
     marker=driver.parent/'lua-smoke-ok.txt';marker.unlink(missing_ok=True)
     child=subprocess.Popen([str(exe),'--portable','--multi','--disable-updater','--disable-missing-files-check','--profile','HybridTest','--collection','HybridTest'],cwd=exe.parent,creationflags=subprocess.CREATE_NO_WINDOW)
     try:

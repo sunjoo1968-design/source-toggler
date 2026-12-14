@@ -1,8 +1,9 @@
 -- Appended to Hybrid Lua by the isolated OBS smoke test only.
 local hybrid_load = script_load
 function script_load(settings)
-    local restored = obs.obs_data_get_bool(settings, 'hybrid_test_initialized')
+    local restored = obs.obs_data_get_bool(settings, 'hybrid_test_initialized') or obs.obs_data_get_bool(settings, 'transfer_test')
     if not restored then
+        obs.obs_data_set_int(settings, 'duration', 425)
         obs.obs_data_set_int(settings, 'me_count', 2)
         obs.obs_data_set_int(settings, 'setup_count', 2)
         obs.obs_data_set_int(settings, 'me2_setup_count', 2)
@@ -22,12 +23,21 @@ function script_load(settings)
         else
             restore_due=0; restore_outputs()
         end
+        if obs.obs_data_get_bool(settings,'transfer_test') then
+            assert(banks[2].duration==425 and obs.obs_data_get_string(settings,'me2_pick_2')=='Test Camera 2')
+        end
         assert(banks[2].selected == 2 and not banks[2].restore_pending, 'Hybrid restore/selection failed')
         local props = script_properties()
         assert(not obs.obs_properties_get(props, 'common'), 'Linked UI group still present')
         for n = 1, 2 do
             assert(not obs.obs_properties_get(props, key(n, 'edit_camera')), 'Edit number UI still present')
             assert(not obs.obs_properties_get(props, key(n, 'edit_layout')), 'Edit button UI still present')
+        end
+        assert(not obs.obs_properties_get(props, 'me2_search') and not obs.obs_properties_get(props, 'search'))
+        for n=1,2 do
+            local pick=obs.obs_properties_get(props,key(n,'pick_1'))
+            assert(obs.obs_property_list_item_count(pick)>=3)
+            assert(obs.obs_property_long_description(pick):find('OBS Link',1,true))
         end
         obs.obs_properties_destroy(props)
         assert(hotkeys.camera_1 and hotkeys.camera_2 and hotkeys.mode_cut and hotkeys.mode_mix, 'Linked hotkeys removed')

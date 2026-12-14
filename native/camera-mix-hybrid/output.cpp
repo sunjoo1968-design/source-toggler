@@ -1,5 +1,7 @@
-// Sunjoo OBS Link Controller / SunjooAn. SPDX-License-Identifier: GPL-2.0-or-later
+// OBS Link Controller / SunjooAn. SPDX-License-Identifier: GPL-2.0-or-later
 #include <obs-module.h>
+#include "search-popup.hpp"
+static link_ui::PickerFilter *picker;
 #include <mutex>
 #include <cstring>
 #include <algorithm>
@@ -8,8 +10,8 @@
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_version(void) { return HYBRID_VERSION; }
 MODULE_EXPORT uint32_t sunjoo_obs_link_contract(void) { return 2; }
-MODULE_EXPORT const char *obs_module_name(void) { return "Sunjoo OBS Link Controller " HYBRID_VERSION; }
-MODULE_EXPORT const char *obs_module_description(void) { return "Sunjoo OBS Link Controller clone-safe output / SunjooAn / " HYBRID_VERSION; }
+MODULE_EXPORT const char *obs_module_name(void) { return "OBS Link Controller"; }
+MODULE_EXPORT const char *obs_module_description(void) { return "OBS Link Controller clone-safe output / SunjooAn / " HYBRID_VERSION; }
 MODULE_EXPORT const char *obs_module_author(void) { return "SunjooAn"; }
 
 struct Output {
@@ -69,7 +71,7 @@ static obs_source_t *copy_mix(Output *output, obs_source_t *source)
         auto *copyA = duplicate_camera(a);
         auto *copyB = duplicate_camera(b);
         if (copyA && copyB) {
-            copy = obs_source_create_private("fade_transition", "Sunjoo OBS Link Frozen MIX", nullptr);
+            copy = obs_source_create_private("fade_transition", "OBS Link Frozen MIX", nullptr);
             if (copy) {
                 uint32_t width, height; obs_transition_get_size(fade, &width, &height);
                 obs_transition_set_size(copy, width, height);
@@ -121,6 +123,34 @@ static void update(void *opaque, obs_data_t *settings)
     if (output->frozen) return;
     replace(output, obs_get_source_by_uuid(obs_data_get_string(settings, "live_uuid")));
 }
+// Each returned pointer owns one reference. A copied PGM reads its own
+// transition, never the mutable preview bank.
+static void link_state(void *opaque, calldata_t *cd)
+{
+    auto *out = static_cast<Output *>(opaque);
+    auto *child = acquire(out);
+    if (!child) return;
+    struct State { obs_source_t *a{}, *b{}; float time{}; } state;
+    if (obs_source_get_type(child) == OBS_SOURCE_TYPE_TRANSITION) {
+        obs_source_enum_active_sources(child, [](obs_source_t *parent, obs_source_t *camera, void *p) {
+            auto &s = *static_cast<State *>(p);
+            if (!s.a) {
+                s.time = obs_transition_get_time(parent);
+                s.a = obs_source_get_ref(camera);
+            } else if (!s.b) s.b = obs_source_get_ref(camera);
+        }, &state);
+        obs_source_release(child);
+    } else state.a = child;
+    if (state.b && state.time >= 1.f) {
+        obs_source_release(state.a); state.a = state.b; state.b = nullptr;
+    } else if (state.b && state.time <= 0.f) {
+        obs_source_release(state.b); state.b = nullptr;
+    }
+    calldata_set_ptr(cd, "a", state.a);
+    calldata_set_ptr(cd, "b", state.b);
+    calldata_set_float(cd, "progress", state.time);
+    calldata_set_bool(cd, "frozen", out->frozen);
+}
 static void *create(obs_data_t *settings, obs_source_t *source)
 {
     auto *output = new Output{source, {}, nullptr, obs_obj_is_private(source)};
@@ -144,6 +174,8 @@ static void *create(obs_data_t *settings, obs_source_t *source)
         }
         obs_source_release(live);
     } else output->child = live;
+    proc_handler_add(obs_source_get_proc_handler(source),
+        "void obs_link_state_v1(out ptr a, out ptr b, out float progress, out bool frozen)", link_state, output);
     return output;
 }
 static void tick(void *opaque, float)
@@ -200,11 +232,11 @@ static bool audio(void *opaque, uint64_t *timestamp, obs_source_audio_mix *desti
     obs_source_release(source);
     return true;
 }
-static const char *name(void *) { return "Sunjoo OBS Link Controller " HYBRID_VERSION " / SunjooAn"; }
+static const char *name(void *) { return "OBS Link Controller"; }
 static obs_properties_t *properties(void *)
 {
     auto *props = obs_properties_create();
-    obs_properties_add_text(props, "credits", "Sunjoo OBS Link Controller " HYBRID_VERSION " / SunjooAn — Lua에서 설정합니다.", OBS_TEXT_INFO);
+    obs_properties_add_text(props, "credits", "<small>SunjooAn · " HYBRID_VERSION "</small>", OBS_TEXT_INFO);
     return props;
 }
 MODULE_EXPORT bool obs_module_load(void)
@@ -220,5 +252,11 @@ MODULE_EXPORT bool obs_module_load(void)
     info.audio_render = audio; info.get_properties = properties;
     info.video_tick = tick;
     obs_register_source(&info);
+    if (qApp) { picker = new link_ui::PickerFilter; qApp->installEventFilter(picker); }
     return true;
+}
+
+MODULE_EXPORT void obs_module_unload(void)
+{
+    delete picker; picker = nullptr;
 }
