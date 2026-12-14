@@ -1,6 +1,6 @@
--- Sunjoo OBS Link Controller / SunjooAn / Source Switcher and camera-mix-hybrid required
+-- OBS Link Controller / SunjooAn / camera-mix-hybrid required
 local obs = obslua
-local VERSION, AUTHOR = '0.2.1', 'SunjooAn'
+local VERSION, AUTHOR = '0.4.1', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
 local me_count, linked_pending = 1, nil
@@ -60,19 +60,21 @@ local function write_array(settings, name, values)
     obs.obs_data_set_array(settings, name, array)
     obs.obs_data_array_release(array)
 end
-local function mode_settings(settings, mode, duration)
-    obs.obs_data_set_string(settings, 'transition', mode == 'MIX' and 'fade_transition' or 'cut_transition')
-    obs.obs_data_set_int(settings, 'transition_duration', duration)
-    obs.obs_data_set_string(settings, 'show_transition', '')
-    obs.obs_data_set_string(settings, 'hide_transition', '')
-    for _, name in ipairs({'time_switch', 'media_state_switch', 'current_source_file'}) do
-        obs.obs_data_set_bool(settings, name, false)
+local function main_fade(b)
+    if not b.fade then
+        b.fade = obs.obs_source_create_private('fade_transition', b.label .. ' Scene MIX', nil)
+        if b.fade then
+            local video = obs.obs_video_info()
+            obs.obs_get_video_info(video)
+            obs.obs_transition_set_size(b.fade, video.base_width, video.base_height)
+        end
     end
+    return b.fade
 end
 local function output_source(b)
     local source = obs.obs_get_source_by_name(b.output)
     if source == nil then log(b, '출력 소스가 없습니다. 이 ME의 생성/적용 버튼을 실행하세요.'); return nil end
-    if obs.obs_source_get_unversioned_id(source) ~= (b.number == 1 and 'source_switcher' or 'scene') then
+    if obs.obs_source_get_unversioned_id(source) ~= (b.number == 1 and 'camera_mix_hybrid_output' or 'scene') then
         obs.obs_source_release(source); log(b, '출력 이름이 다른 소스와 충돌합니다.'); return nil
     end
     local data = obs.obs_source_get_settings(source)
@@ -184,7 +186,7 @@ local function apply_list(b)
     end
     if not ensure_layouts(b) then return false end
     local source = obs.obs_get_source_by_name(b.output)
-    if source ~= nil and obs.obs_source_get_unversioned_id(source) ~= (b.number == 1 and 'source_switcher' or 'scene') then
+    if source ~= nil and obs.obs_source_get_unversioned_id(source) ~= (b.number == 1 and 'camera_mix_hybrid_output' or 'scene') then
         obs.obs_source_release(source); log(b, '출력 이름이 다른 소스와 충돌합니다.'); return false
     end
     local settings = source ~= nil and obs.obs_source_get_settings(source) or obs.obs_data_create()
@@ -194,23 +196,28 @@ local function apply_list(b)
     end
     obs.obs_data_set_bool(settings, 'camera_mix_hybrid_output', true)
     write_array(settings, 'sources', input_names(b))
-    mode_settings(settings, 'CUT', b.duration)
-    obs.obs_data_set_int(settings, 'playback_behavior', 0)
-    obs.obs_data_set_int(settings, 'transition_scale', obs.OBS_TRANSITION_SCALE_ASPECT)
-    obs.obs_data_set_bool(settings, 'transition_resize', false)
+    local fade = main_fade(b)
+    local first = obs.obs_get_source_by_name(b.cameras[1])
+    if not fade or not first then
+        if source then obs.obs_source_release(source) end
+        if first then obs.obs_source_release(first) end
+        obs.obs_data_release(settings)
+        return false
+    end
+    obs.obs_transition_set(fade, first)
+    obs.obs_data_set_string(settings, 'live_uuid', obs.obs_source_get_uuid(fade))
+    obs.obs_data_set_string(settings, 'snapshot_uuid', obs.obs_source_get_uuid(first))
+    obs.obs_source_release(first)
     if source == nil then
-        source = obs.obs_source_create('source_switcher', b.output, settings, nil)
+        source = obs.obs_source_create('camera_mix_hybrid_output', b.output, settings, nil)
         if source ~= nil then
             if b.held ~= nil then obs.obs_source_release(b.held) end
             b.held = obs.obs_source_get_ref(source)
         end
     else obs.obs_source_update(source, settings) end
     if source == nil then
-        obs.obs_data_release(settings); log(b, 'Source Switcher 플러그인을 설치하고 OBS를 다시 시작하세요.'); return false
+        obs.obs_data_release(settings); log(b, 'OBS Link Controller 출력을 만들 수 없습니다.'); return false
     end
-    obs.obs_source_media_set_time(source, 0)
-    mode_settings(settings, b.mode, b.duration)
-    obs.obs_source_update(source, settings)
     obs.obs_data_release(settings)
     obs.obs_source_release(source)
     b.pending, linked_pending = nil, nil
@@ -253,7 +260,7 @@ local function copy_output(b)
 end
 local function hybrid_source(b, live, snapshot)
     if not obs.obs_source_get_display_name('camera_mix_hybrid_output') then
-        log(b, 'Sunjoo OBS Link Controller 출력 플러그인을 설치한 뒤 사용하세요.'); return nil
+        log(b, 'OBS Link Controller 출력 플러그인을 설치한 뒤 사용하세요.'); return nil
     end
     local name = b.label .. ' Copy Output'
     local source = obs.obs_get_source_by_name(name) or copy_output(b)
@@ -278,7 +285,7 @@ local function hybrid_source(b, live, snapshot)
     return source
 end
 local function connect_hybrid_me1(b, scene)
-    local live = obs.obs_get_source_by_name(b.output)
+    local live = b.fade and obs.obs_source_get_ref(b.fade)
     if not live then return false end
     local snapshot = obs.obs_get_source_by_name(b.cameras[b.selected or 1] or '')
     local wrapper = snapshot and hybrid_source(b, live, snapshot)
@@ -462,7 +469,6 @@ local function hybrid_snapshot(b, index)
     obs.obs_source_release(wrapper)
 end
 local function execute_selection(b, source, index, mode, duration)
-    b.commit = nil
     if b.number > 1 then
         if b.selected == index then return end
         if not b.engine then log(b, '전체 적용을 먼저 실행하세요.'); return end
@@ -484,26 +490,30 @@ local function execute_selection(b, source, index, mode, duration)
         b.locked_until = now_ms() + (mode == 'MIX' and duration + 50 or 0)
         return
     end
-    local current = obs.obs_source_media_get_time(source) / 1000
-    local settings = obs.obs_source_get_settings(source)
-    local transition = mode == 'MIX' and 'fade_transition' or 'cut_transition'
-    local changed = obs.obs_data_get_string(settings, 'transition') ~= transition or obs.obs_data_get_int(settings, 'transition_duration') ~= duration
-    if changed then
-        mode_settings(settings, mode, duration)
-        obs.obs_source_update(source, settings)
-        local video = obs.obs_video_info()
-        obs.obs_get_video_info(video)
-        local gap = video.fps_num > 0 and 2000 * video.fps_den / video.fps_num + 25 or 125
-        b.commit = {index=index,due=now_ms()+gap}
-        b.locked_until = now_ms()+gap+(current ~= index-1 and mode=='MIX' and duration+50 or 0)
-    else
-        obs.obs_source_media_set_time(source, (index - 1) * 1000)
-        b.selected = index
-        hybrid_snapshot(b, index)
-        obs.obs_data_set_int(script_settings, key(b.number, 'last_camera'), index)
-        if current ~= index - 1 and mode == 'MIX' then b.locked_until = now_ms() + duration + 50 end
+    local target = obs.obs_get_source_by_name(b.cameras[index])
+    if not target or not main_fade(b) then
+        if target then obs.obs_source_release(target) end
+        log(b, 'ME1 입력 또는 전환을 찾을 수 없습니다.')
+        return
     end
-    obs.obs_data_release(settings)
+    if mode == 'MIX' and b.selected ~= index then
+        if not obs.obs_transition_start(b.fade, obs.OBS_TRANSITION_MODE_AUTO, duration, target) then
+            obs.obs_source_release(target)
+            log(b, 'MIX 시작 실패')
+            return
+        end
+        b.locked_until = now_ms() + duration + 50
+    elseif mode ~= 'MIX' then obs.obs_transition_set(b.fade, target) end
+    local data = obs.obs_data_create()
+    obs.obs_data_set_string(data, 'live_uuid', obs.obs_source_get_uuid(b.fade))
+    obs.obs_data_set_string(data, 'snapshot_uuid', obs.obs_source_get_uuid(target))
+    obs.obs_data_set_int(data, 'mix_duration_ms', duration)
+    obs.obs_source_update(source, data)
+    obs.obs_data_release(data)
+    obs.obs_source_release(target)
+    b.selected = index
+    hybrid_snapshot(b, index)
+    obs.obs_data_set_int(script_settings, 'last_camera', index)
 end
 local function select_independent(b, index)
     linked_pending = nil
@@ -543,13 +553,13 @@ restore_outputs = function()
         if b.restore_pending and #b.cameras >= 2 then
             local source = obs.obs_get_source_by_name(b.output)
             if n == 1 then
-                if source and obs.obs_source_get_unversioned_id(source) == 'source_switcher' then
+                if source and obs.obs_source_get_unversioned_id(source) == 'camera_mix_hybrid_output' then
                     local data = obs.obs_source_get_settings(source)
                     local actual = read_array(data, 'sources'); obs.obs_data_release(data)
                     local valid = #actual == #b.cameras
                     for i, name in ipairs(b.cameras) do
                         local input = obs.obs_get_source_by_name(name)
-                        if not input or actual[i] ~= name then valid = false end
+                        if not input or not obs.obs_scene_from_source(input) or forbidden_source(input, {}) or actual[i] ~= name then valid = false end
                         if input then obs.obs_source_release(input) end
                     end
                     if valid then
@@ -580,21 +590,6 @@ function camera_mix_tick()
     restore_outputs()
     local tick_time = now_ms()
     for n = 2, me_count do sync_engine(banks[n]) end
-    for n = 1, me_count do
-        local b = banks[n]
-        if b.commit ~= nil and now_ms() >= b.commit.due then
-            local request = b.commit
-            b.commit = nil
-            local source = prepared_source(b, request.index)
-            if source ~= nil then
-                obs.obs_source_media_set_time(source, (request.index-1)*1000)
-                b.selected = request.index
-                hybrid_snapshot(b, request.index)
-                obs.obs_data_set_int(script_settings, key(n, 'last_camera'), request.index)
-                obs.obs_source_release(source)
-            end
-        end
-    end
     if linked_pending ~= nil then
         local request = linked_pending
         for n = 1, request.count do if banks[n].restore_pending then return end end
@@ -667,7 +662,7 @@ local function apply_names()
         local existing = obs.obs_get_source_by_name(b.output)
         if existing then
             local data = obs.obs_source_get_settings(existing)
-            local owned = n == 1 and obs.obs_source_get_unversioned_id(existing) == 'source_switcher' and controller_flag(data, 'output') or n > 1 and controller_flag(data, 'manager')
+            local owned = n == 1 and obs.obs_source_get_unversioned_id(existing) == 'camera_mix_hybrid_output' and controller_flag(data, 'output') or n > 1 and controller_flag(data, 'manager')
             obs.obs_data_release(data); obs.obs_source_release(existing)
             if not owned then old_output = '__camera_mix_unconfigured_output_' .. n end
         end
@@ -847,7 +842,7 @@ local function reuse_existing(b)
     return true
 end
 function script_description()
-    return 'Sunjoo OBS Link Controller ' .. VERSION .. ' / 제작자: ' .. AUTHOR .. '\n개발판: Lua + 복제 지원 플러그인 / ME1~ME8 / OBS 재시작 시 마지막 카메라와 설정 자동 복원\n글로벌 옵션에서 ME 이름·공통 전환 타입과 시간을 지정하세요.\nME1: 기존 장면 전환. ME2 이후: 배치 포함 화면을 하나의 Fade로 MIX.\n입력 교체 시 그룹의 배치와 추가 항목을 유지합니다.\n전체 적용 버튼을 누르면 카메라 1로 전환됩니다.'
+    return 'OBS Link Controller\n개발판: Lua + 복제 지원 플러그인 / ME1~ME8 / OBS 재시작 시 마지막 카메라와 설정 자동 복원\n글로벌 옵션에서 ME 이름·공통 전환 타입과 시간을 지정하세요.\nME1: 기존 장면 전환. ME2 이후: 배치 포함 화면을 하나의 Fade로 MIX.\n입력 교체 시 그룹의 배치와 추가 항목을 유지합니다.\n전체 적용 버튼을 누르면 카메라 1로 전환됩니다.'
 end
 
 local function original_input(b, index)
@@ -857,7 +852,7 @@ local function ready(b)
     if not b or #b.cameras < 2 then return false end
     local source = obs.obs_get_source_by_name(b.output)
     if not source then return false end
-    local valid = obs.obs_source_get_unversioned_id(source) == (b.number == 1 and 'source_switcher' or 'scene')
+    local valid = obs.obs_source_get_unversioned_id(source) == (b.number == 1 and 'camera_mix_hybrid_output' or 'scene')
     if valid and b.number > 1 then
         local scene = obs.obs_scene_from_source(source)
         for _, name in ipairs(b.cameras) do if not obs.obs_scene_get_group(scene, name) then valid = false end end
@@ -875,9 +870,65 @@ local function ready(b)
     return valid and connected
 end
 
+-- The scripts-tool entry is keyed by an absolute path. Keep a detached
+-- copy in the collection as well, independent of that path.
+local backup_key = 'sunjoo_controller_v1'
+local function backup_controller(settings)
+    if not banks[1] or #banks[1].cameras < 2 then return end
+    local source = obs.obs_get_source_by_name(banks[1].output)
+    if not source then return end
+    local data = obs.obs_source_get_settings(source)
+    if controller_flag(data, 'output') then
+        local private = obs.obs_source_get_private_settings(source)
+        local copy = obs.obs_data_create_from_json(obs.obs_data_get_json(settings))
+        if copy then
+            for n = 1, MAX_ME do obs.obs_data_unset_user_value(copy, key(n, 'search')) end
+            obs.obs_data_set_obj(private, backup_key, copy)
+            obs.obs_data_release(copy)
+        end
+        obs.obs_data_release(private)
+    end
+    obs.obs_data_release(data)
+    obs.obs_source_release(source)
+end
+
+local function recover_controller(settings)
+    if #read_array(settings, 'cameras') > 0 or obs.obs_data_has_user_value(settings, 'pick_1') then return false end
+    local sources = obs.obs_enum_sources()
+    if not sources then return false end
+    local found, count = nil, 0
+    for _, source in ipairs(sources) do
+        if obs.obs_source_get_unversioned_id(source) == 'camera_mix_hybrid_output' then
+            local private = obs.obs_source_get_private_settings(source)
+            local copy = obs.obs_data_get_obj(private, backup_key)
+            obs.obs_data_release(private)
+            if copy then
+                local data = obs.obs_source_get_settings(source)
+                local name = obs.obs_data_get_string(copy, 'output')
+                if controller_flag(data, 'output') and (name == '' or name == obs.obs_source_get_name(source))
+                    and #read_array(copy, 'cameras') >= 2 then
+                    count = count + 1
+                    if not found then found, copy = copy, nil end
+                end
+                obs.obs_data_release(data)
+                if copy then obs.obs_data_release(copy) end
+            end
+        end
+    end
+    obs.source_list_release(sources)
+    if not found then return false end
+    if count == 1 then
+        obs.obs_data_apply(settings, found)
+        script_defaults(settings)
+        obs.script_log(obs.LOG_INFO, '[Camera MIX] 장면 모음에서 설정을 복원했습니다.')
+    else log(nil, '복원할 컨트롤러가 여러 개입니다. 자동 복원을 건너뜁니다.') end
+    obs.obs_data_release(found)
+    return count == 1
+end
+
 local function setup_all()
     if not obs.obs_source_get_display_name('camera_mix_hybrid_output') then
-        log(nil, 'Sunjoo OBS Link Controller 출력 플러그인을 먼저 설치하세요.'); return false
+        log(nil, 'OBS Link Controller 출력 플러그인을 먼저 설치하세요.'); return false
     end
     if not apply_names() then return false end
     -- Preflight every bank before creating any output.
@@ -923,7 +974,7 @@ local function setup_all()
         if now_ms() < banks[n].locked_until then log(banks[n], '전환이 끝난 뒤 적용하세요.'); return false end
         local output = obs.obs_get_source_by_name(banks[n].output)
         if output ~= nil then
-            local valid = obs.obs_source_get_unversioned_id(output) == (n == 1 and 'source_switcher' or 'scene')
+            local valid = obs.obs_source_get_unversioned_id(output) == (n == 1 and 'camera_mix_hybrid_output' or 'scene')
             obs.obs_source_release(output)
             if not valid then log(banks[n], '출력 이름이 사용 중입니다. 고급 설정에서 출력 소스 이름을 바꾸세요.'); return false end
         end
@@ -958,10 +1009,12 @@ local function setup_all()
         end
     end
     if loaded then sync_hotkeys() end
+    backup_controller(script_settings)
     obs.script_log(obs.LOG_INFO, '[Camera MIX] 전체 설정 완료. 카메라 전환을 사용할 수 있습니다.')
     return true
 end
 local function refresh_options(props)
+    local settings = script_settings
     local names, listed, scenes = {}, {}, {}
     local function collect(sources)
         if sources == nil then return end
@@ -979,15 +1032,28 @@ local function refresh_options(props)
     collect(obs.obs_frontend_get_scenes())
     table.sort(names)
     for n = 1, MAX_ME do
-        for i = 1, MAX_CAM do
-            local prop = obs.obs_properties_get(props, key(n, 'pick_' .. i))
-            obs.obs_property_list_clear(prop)
-            obs.obs_property_list_add_string(prop, n == 1 and '카메라 장면을 선택하세요' or '카메라 소스 또는 장면을 선택하세요', '')
-            for _, name in ipairs(names) do
-                if n > 1 or scenes[name] then obs.obs_property_list_add_string(prop, name .. (scenes[name] and ' [장면]' or ' [소스]'), name) end
+        local matches, included = {}, {}
+        for _, name in ipairs(names) do
+            if n > 1 or scenes[name] then
+                matches[#matches + 1] = name
+                included[name] = true
             end
-            local current = obs.obs_data_get_string(script_settings, key(n, 'pick_' .. i))
-            if current ~= '' and (not listed[current] or (n == 1 and not scenes[current])) then obs.obs_property_list_add_string(prop, current .. ' (다시 선택 필요)', current) end
+        end
+        for i = 1, MAX_CAM do
+            local field = key(n, 'pick_' .. i)
+            local prop = obs.obs_properties_get(props, field)
+            local current = obs.obs_data_get_string(settings, field)
+            obs.obs_property_list_clear(prop)
+            -- OBS selects row zero when a saved value disappears from a list.
+            if current ~= '' and not included[current] then
+                local valid = listed[current] and (n > 1 or scenes[current])
+                obs.obs_property_list_add_string(prop, current .. (valid and ' (현재 선택)' or ' (다시 선택 필요)'), current)
+            end
+            local hint = n == 1 and '카메라 장면을 선택하세요' or '카메라 소스 또는 장면을 선택하세요'
+            obs.obs_property_list_add_string(prop, #matches == 0 and '검색 결과 없음' or hint, '')
+            for _, name in ipairs(matches) do
+                obs.obs_property_list_add_string(prop, name .. (scenes[name] and ' [장면]' or ' [소스]'), name)
+            end
         end
     end
     local status = {}
@@ -1045,7 +1111,7 @@ local function visibility(props, _, settings)
 end
 function script_properties()
     local props = obs.obs_properties_create()
-    obs.obs_properties_add_text(props, 'credits', AUTHOR .. ' | Sunjoo OBS Link Controller v' .. VERSION, obs.OBS_TEXT_INFO)
+    obs.obs_properties_add_text(props, 'credits', '<small>' .. AUTHOR .. ' · OBS 33 · v' .. VERSION .. '</small>', obs.OBS_TEXT_INFO)
     local global = obs.obs_properties_create()
     for n = 1, MAX_ME do
         obs.obs_properties_add_text(global, 'me_label_' .. n, 'ME' .. n .. ' 이름', obs.OBS_TEXT_DEFAULT)
@@ -1080,7 +1146,8 @@ function script_properties()
         local size = obs.obs_properties_add_int(p, key(n, 'setup_count'), '카메라 수', 2, MAX_CAM, 1)
         obs.obs_property_set_modified_callback(size, visibility)
         for i = 1, MAX_CAM do
-            obs.obs_properties_add_list(p, key(n, 'pick_' .. i), '카메라 ' .. i .. (n == 1 and ' → 전환할 장면' or ' → 그룹에 넣을 소스 / 장면'), obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING)
+            local picker = obs.obs_properties_add_list(p, key(n, 'pick_' .. i), '카메라 ' .. i .. (n == 1 and ' → 전환할 장면' or ' → 그룹에 넣을 소스 / 장면'), obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING)
+            obs.obs_property_set_long_description(picker, n == 1 and 'OBS Link · 장면 검색' or 'OBS Link · 소스 / 장면 검색')
         end
         obs.obs_properties_add_button(p, key(n, 'group_position'), '그룹 전체 위치를 출력에 적용', function() apply_group_position(banks[number]); return false end)
         local help = n == 1 and '기존 장면의 자막·장식을 포함해 전환합니다.' or '그룹 자체 또는 안의 항목을 이동·크기 조정하세요. 바로 반영됩니다.\n입력 관리 장면에서 편집할 카메라 그룹을 직접 선택하세요.\n이 입력 장면은 방송 출력과 공유됩니다. 배치는 방송 전에 조정하세요.'
@@ -1200,7 +1267,7 @@ function script_update(settings)
     end
     if changed then
         linked_pending = nil
-        for _, b in ipairs(banks) do b.pending, b.commit = nil, nil end
+        for _, b in ipairs(banks) do b.pending = nil end
     end
     if loaded then
         for n = new_count + 1, previous_count do
@@ -1260,7 +1327,7 @@ sync_hotkeys = function()
     table.sort(names)
     for _, name in ipairs(names) do
         if hotkeys[name] == nil then
-            local id = obs.obs_hotkey_register_frontend('camera_mix_hybrid.' .. name, 'Sunjoo OBS Link Controller: ' .. hotkey_label(name), callbacks[name])
+            local id = obs.obs_hotkey_register_frontend('camera_mix_hybrid.' .. name, 'OBS Link Controller: ' .. hotkey_label(name), callbacks[name])
             hotkeys[name] = id
             local array = obs.obs_data_get_array(script_settings, 'hotkey_' .. name)
             obs.obs_hotkey_load(id, array)
@@ -1269,6 +1336,8 @@ sync_hotkeys = function()
     end
 end
 function script_load(settings)
+    for n = 1, MAX_ME do obs.obs_data_unset_user_value(settings, key(n, 'search')) end
+    recover_controller(settings)
     script_update(settings)
     restore_due = 0
     for n = 1, MAX_ME do
@@ -1297,7 +1366,24 @@ function script_load(settings)
     loaded = true
     restore_outputs()
     frontend_event = function(event)
-        if event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING then restore_due = 0; restore_outputs() end
+        if event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING or event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED then
+            -- During preload OBS has not created the collection sources yet.
+            if recover_controller(script_settings) then
+                script_update(script_settings)
+                for n = 1, me_count do
+                    local saved = obs.obs_data_get_int(script_settings, key(n, 'last_camera'))
+                    banks[n].selected = saved >= 1 and saved <= #banks[n].cameras and saved or nil
+                    banks[n].restore_pending = true
+                end
+                for name, id in pairs(hotkeys) do
+                    local array = obs.obs_data_get_array(script_settings, 'hotkey_' .. name)
+                    obs.obs_hotkey_load(id, array)
+                    obs.obs_data_array_release(array)
+                end
+            end
+            restore_due = 0
+            restore_outputs()
+        end
     end
     obs.obs_frontend_add_event_callback(frontend_event)
     sync_hotkeys()
@@ -1306,14 +1392,6 @@ end
 function script_save(settings)
     for n = 1, MAX_ME do
         local b = banks[n]
-        if n == 1 and not b.restore_pending then
-            local source = obs.obs_get_source_by_name(b.output)
-            if source then
-                local index = math.floor(obs.obs_source_media_get_time(source) / 1000) + 1
-                if index >= 1 and index <= #b.cameras then b.selected = index end
-                obs.obs_source_release(source)
-            end
-        end
         if b.selected then obs.obs_data_set_int(settings, key(n, 'last_camera'), b.selected) end
         if b.engine then sync_engine(b) end
         obs.obs_data_set_string(settings, key(n, 'mode'), banks[n].mode)
@@ -1328,19 +1406,21 @@ function script_save(settings)
             obs.obs_data_array_release(array)
         end
     end
+    backup_controller(settings)
 end
 function script_unload()
     if script_settings then script_save(script_settings) end
     loaded = false
     obs.timer_remove(camera_mix_tick)
     if frontend_event then obs.obs_frontend_remove_event_callback(frontend_event); frontend_event = nil end
+    if banks[1] and banks[1].fade then obs.obs_source_release(banks[1].fade); banks[1].fade = nil end
     for n = 2, MAX_ME do if banks[n] then release_engine(banks[n]) end end
     for name, id in pairs(hotkeys) do
         save_hotkey(name, id, script_settings)
         obs.obs_hotkey_unregister(callbacks[name])
     end
     for _, b in ipairs(banks) do if b.held ~= nil then obs.obs_source_release(b.held); b.held = nil end end
-    for _, b in ipairs(banks) do b.pending, b.commit = nil, nil end
+    for _, b in ipairs(banks) do b.pending = nil end
     if script_settings ~= nil then obs.obs_data_release(script_settings); script_settings = nil end
     hotkeys, callbacks, linked_pending = {}, {}, nil
 end

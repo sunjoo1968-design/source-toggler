@@ -1,34 +1,16 @@
-> Controller 0.2.1 / SunjooAn / OBS 33: [2026-10-26 UI 정리·설치 안내](docs/CONTROLLER-UI-20261026.md). 아래 이전 배포 정보는 변경 이력입니다.
+# OBS Link Controller 0.4.1 · OBS 33 Windows x64
 
-> **OBS 33 RC1 시험판**: [새 설치 및 호환 안내](docs/OBS33.md). 이전 배포는 OBS 32 Legacy로 보존합니다. 제작자 SunjooAn · 0.2.0
+SunjooAn · 개발 검증판
 
-# Sunjoo OBS Link Controller
+카메라 드롭다운을 열고 상단에 검색어를 입력하세요. 클릭 또는 Enter로 선택하며 Esc로 취소합니다.
 
-제작자 **SunjooAn** · 버전 **0.1.2** · Windows x64 / OBS 32.2.2
+## 설치
+기존 장면 모음을 내보내고 기존 DLL과 Lua를 보관하세요. 방송을 마치고 OBS를 닫은 후 설치하세요. plugins 아래 모듈 폴더를 C:/ProgramData/obs-studio/plugins/에 복사합니다. 포터블은 plugins를 OBS 루트에 합칩니다. Lua와 DLL을 함께 업데이트하고 이전 DLL을 중복 설치하지 마세요. Source Switcher 없이 ME1 장면과 ME2 이후 그룹을 전환합니다.
 
-Lua 설정·단축키와 네이티브 복제 출력 플러그인을 함께 사용하는 주력 컨트롤러입니다. Sunjoo OBS Link Multiview 0.5.4 및 Tally 1.6.0-obs.6와 함께 검증했습니다.
+## 기존 ME1 이전
+1. ZIP을 고정 경로에 풀고 ConvertCollection.exe에서 기존에 내보낸 장면 모음 JSON을 선택합니다. 원본 옆에 새 .obs-link.json이 생성됩니다. 기존 결과 파일은 덮어쓰지 않습니다.
+2. OBS에서 새 파일을 가져옵니다. Lua는 변환 도구 옆 scripts 경로로 등록됩니다. 도구 → 스크립트에 같은 파일을 중복 등록하지 마세요. 첫 확인 시 전체 적용을 누르면 카메라 1로 전환됩니다.
+3. PGM/PVW, 단축키, 소리와 배치를 확인합니다. 다른 Source Switcher 입력이나 이전 장면 모음이 필요하다면 기존 플러그인을 유지합니다. 복귀할 때는 원래 DLL, Lua, 장면 모음을 함께 복원하세요.
+4. 새 구성은 도구 → 스크립트에 scripts/camera-mix-hybrid.lua를 추가하고 ME별로 장면·소스를 검색해 선택한 뒤 전체 적용합니다.
 
-## 설치와 사용
-1. 방송이 없는 시간에 OBS를 종료합니다.
-2. ZIP의 obs-plugins 폴더를 OBS 설치 폴더에 합칩니다. DLL 파일명 camera-mix-hybrid.dll은 호환성을 위해 유지합니다.
-3. ME1 제어에는 Exeldro Source Switcher 0.4.4가 필요합니다. 외부 플러그인은 이 ZIP에 포함하지 않습니다.
-4. OBS 도구 → 스크립트에서 scripts/camera-mix-hybrid.lua를 등록합니다. OBS 등록 이름과 설명은 Sunjoo OBS Link Controller입니다.
-5. ME1에는 카메라 장면, ME2 이후에는 소스 또는 장면을 선택합니다. ME2의 카메라별 그룹에서 배치를 편집합니다.
-6. 글로벌 옵션에서 ME 이름과 공통 CUT/MIX·시간을 지정합니다. 기본은 CUT, MIX 시간은 300ms입니다.
-7. 설정 완료 / 전체 적용으로 출력과 입력 그룹을 만듭니다. 이 버튼은 카메라 1로 전환합니다. 반복 적용과 주 입력 교체는 그룹 배치·추가 자막을 유지합니다.
-
-기본 출력 이름은 Hybrid ME1 PGM Output, Hybrid ME2 SUB Output입니다. 이름은 글로벌 옵션에서 변경할 수 있습니다. 고정 자막은 출력 위에 배치합니다. 재시작 시 마지막 카메라와 설정을 복원합니다.
-
-## OBS 소스 복제
-스튜디오 모드에서 장면 복제·소스 복제를 켜고 Preview에 출력 장면을 선택합니다. 카메라를 정한 뒤 OBS 전환 버튼으로 TAKE하면 PGM의 선택·배치를 유지하고 Preview에서 다음 카메라를 준비할 수 있습니다.
-
-Lua의 CUT/MIX는 Preview 카메라 출력에 적용되며, TAKE의 타입·시간은 OBS 장면 전환 설정을 따릅니다. 카메라 MIX 중 TAKE하면 실제 A/B 입력·혼합 비율·배치를 복제하고 남은 MIX를 PGM에서 독립적으로 끝까지 진행합니다. Preview 변경은 이미 복제된 PGM을 바꾸지 않습니다. 영상 자체를 정지 이미지로 저장하는 기능은 아닙니다.
-
-## 검증·빌드·보관
-[통합 검증](docs/04-report/obs-link-suite.md) · [Controller 검증](docs/04-report/obs-link-controller.md) · [개발 안내](docs/DEVELOPMENT.md)
-
-기존 비 Hybrid 1.3.4는 로컬 archive/pre-obs-link에 보관했고 지난 실행 코드·모의 테스트는 현재 소스에서 정리했습니다. 현장 설치본과 개인 설정은 유지합니다. 이전 GitHub 릴리스와 Git 이력은 삭제하지 않습니다.
-
-공식 OBS 32.2.2 SDK와 import libraries, CMake 3.28+, Visual Studio 2022 C++ Build Tools로 scripts/build-hybrid.ps1을 실행합니다. 빌드 캐시는 정리했으므로 재빌드 시 SDK를 다시 준비하세요.
-
-GPL-2.0-or-later. OBS 및 Exeldro Source Switcher의 제작자·라이선스는 vendor와 NOTICES.md에 유지합니다. 실제 현장 장시간 운용은 별도로 확인하세요.
+OBS Link Multiview 0.7.1 및 OBS Link Tally 1.8.0-obs.1은 obs_link_state_v1으로 출력별 활성 입력을 조회합니다. 반환된 a와 b는 각각 호출자가 해제합니다. 일반 장면과 구버전은 기존 활성 소스 탐색을 사용합니다.
