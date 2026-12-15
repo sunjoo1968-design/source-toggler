@@ -1,3 +1,11 @@
+# SJ-Controller
+
+SunjooAn · v0.4.2 · OBS 33 전용 · Windows x64
+
+연동 전환 전에 ME1 입력 소스가 남아 있는지 확인합니다. 이전 버전의 설치 및 배포 기록은 아래에 보존합니다. 이번 버전은 ZIP 내 설치 안내를 따르세요.
+
+---
+
 # OBS Link Controller 0.4.1 · OBS 33 Windows x64
 
 SunjooAn · 개발 검증판

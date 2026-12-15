@@ -1,6 +1,6 @@
--- OBS Link Controller / SunjooAn / camera-mix-hybrid required
+-- SJ-Controller / SunjooAn / camera-mix-hybrid required
 local obs = obslua
-local VERSION, AUTHOR = '0.4.1', 'SunjooAn'
+local VERSION, AUTHOR = '0.4.2', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
 local me_count, linked_pending = 1, nil
@@ -9,6 +9,7 @@ local loaded, sync_hotkeys = false, nil
 local legacy_manager_name = 'ME Camera Inputs'
 local manager_updated = -1000
 local restore_due = 0
+local changing_collection = false
 local frontend_event
 local restore_outputs
 local synchronize_groups, migrate_managers
@@ -216,7 +217,7 @@ local function apply_list(b)
         end
     else obs.obs_source_update(source, settings) end
     if source == nil then
-        obs.obs_data_release(settings); log(b, 'OBS Link Controller 출력을 만들 수 없습니다.'); return false
+        obs.obs_data_release(settings); log(b, 'SJ-Controller 출력을 만들 수 없습니다.'); return false
     end
     obs.obs_data_release(settings)
     obs.obs_source_release(source)
@@ -260,7 +261,7 @@ local function copy_output(b)
 end
 local function hybrid_source(b, live, snapshot)
     if not obs.obs_source_get_display_name('camera_mix_hybrid_output') then
-        log(b, 'OBS Link Controller 출력 플러그인을 설치한 뒤 사용하세요.'); return nil
+        log(b, 'SJ-Controller 출력 플러그인을 설치한 뒤 사용하세요.'); return nil
     end
     local name = b.label .. ' Copy Output'
     local source = obs.obs_get_source_by_name(name) or copy_output(b)
@@ -446,7 +447,10 @@ local function prepared_source(b, index)
     else
         local data = obs.obs_source_get_settings(source)
         local actual = read_array(data, 'sources'); obs.obs_data_release(data)
-        valid = #actual == #b.cameras
+        -- Check the live input before committing any linked bank.
+        local input = obs.obs_get_source_by_name(b.cameras[index])
+        valid = input ~= nil and #actual == #b.cameras
+        if input then obs.obs_source_release(input) end
         for i, name in ipairs(b.cameras) do if actual[i] ~= name then valid = false end end
     end
     if not valid then obs.obs_source_release(source); log(b, '전체 적용을 먼저 실행하세요.'); return nil end
@@ -516,6 +520,7 @@ local function execute_selection(b, source, index, mode, duration)
     obs.obs_data_set_int(script_settings, 'last_camera', index)
 end
 local function select_independent(b, index)
+    if changing_collection then return end
     linked_pending = nil
     if b.restore_pending then b.pending = {index=index, mode=b.mode, duration=b.duration}; return end
     local source = prepared_source(b, index)
@@ -525,6 +530,7 @@ local function select_independent(b, index)
     obs.obs_source_release(source)
 end
 local function linked_request(index)
+    if changing_collection then return end
     if not validate_names() then return end
     local request = {index = index, modes = {}, durations = {}, count = me_count}
     local restoring = false
@@ -532,7 +538,11 @@ local function linked_request(index)
         request.modes[n], request.durations[n] = banks[n].mode, banks[n].duration
         if banks[n].restore_pending and #banks[n].cameras >= 2 then restoring = true end
     end
-    if restoring then linked_pending = request; return end
+    if restoring then
+        for n = 1, me_count do banks[n].pending = nil end
+        linked_pending = request
+        return
+    end
     local sources, valid = {}, true
     for n = 1, me_count do
         sources[n] = prepared_source(banks[n], index)
@@ -587,6 +597,7 @@ restore_outputs = function()
     end
 end
 function camera_mix_tick()
+    if changing_collection then return end
     restore_outputs()
     local tick_time = now_ms()
     for n = 2, me_count do sync_engine(banks[n]) end
@@ -842,7 +853,7 @@ local function reuse_existing(b)
     return true
 end
 function script_description()
-    return 'OBS Link Controller\n개발판: Lua + 복제 지원 플러그인 / ME1~ME8 / OBS 재시작 시 마지막 카메라와 설정 자동 복원\n글로벌 옵션에서 ME 이름·공통 전환 타입과 시간을 지정하세요.\nME1: 기존 장면 전환. ME2 이후: 배치 포함 화면을 하나의 Fade로 MIX.\n입력 교체 시 그룹의 배치와 추가 항목을 유지합니다.\n전체 적용 버튼을 누르면 카메라 1로 전환됩니다.'
+    return 'SJ-Controller\n개발판: Lua + 복제 지원 플러그인 / ME1~ME8 / OBS 재시작 시 마지막 카메라와 설정 자동 복원\n글로벌 옵션에서 ME 이름·공통 전환 타입과 시간을 지정하세요.\nME1: 기존 장면 전환. ME2 이후: 배치 포함 화면을 하나의 Fade로 MIX.\n입력 교체 시 그룹의 배치와 추가 항목을 유지합니다.\n전체 적용 버튼을 누르면 카메라 1로 전환됩니다.'
 end
 
 local function original_input(b, index)
@@ -928,7 +939,7 @@ end
 
 local function setup_all()
     if not obs.obs_source_get_display_name('camera_mix_hybrid_output') then
-        log(nil, 'OBS Link Controller 출력 플러그인을 먼저 설치하세요.'); return false
+        log(nil, 'SJ-Controller 출력 플러그인을 먼저 설치하세요.'); return false
     end
     if not apply_names() then return false end
     -- Preflight every bank before creating any output.
@@ -1327,7 +1338,7 @@ sync_hotkeys = function()
     table.sort(names)
     for _, name in ipairs(names) do
         if hotkeys[name] == nil then
-            local id = obs.obs_hotkey_register_frontend('camera_mix_hybrid.' .. name, 'OBS Link Controller: ' .. hotkey_label(name), callbacks[name])
+            local id = obs.obs_hotkey_register_frontend('camera_mix_hybrid.' .. name, 'SJ-Controller: ' .. hotkey_label(name), callbacks[name])
             hotkeys[name] = id
             local array = obs.obs_data_get_array(script_settings, 'hotkey_' .. name)
             obs.obs_hotkey_load(id, array)
@@ -1336,6 +1347,7 @@ sync_hotkeys = function()
     end
 end
 function script_load(settings)
+    changing_collection = false
     for n = 1, MAX_ME do obs.obs_data_unset_user_value(settings, key(n, 'search')) end
     recover_controller(settings)
     script_update(settings)
@@ -1366,7 +1378,16 @@ function script_load(settings)
     loaded = true
     restore_outputs()
     frontend_event = function(event)
+        if event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING or event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP then
+            changing_collection = true
+            linked_pending = nil
+            for _, b in ipairs(banks) do
+                b.pending, b.locked_until, b.restore_pending = nil, 0, true
+            end
+            return
+        end
         if event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING or event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED then
+            changing_collection = false
             -- During preload OBS has not created the collection sources yet.
             if recover_controller(script_settings) then
                 script_update(script_settings)

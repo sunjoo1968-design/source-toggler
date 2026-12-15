@@ -1,4 +1,4 @@
-// OBS Link Controller / SunjooAn. SPDX-License-Identifier: GPL-2.0-or-later
+// SJ-Controller / SunjooAn. SPDX-License-Identifier: GPL-2.0-or-later
 #include <obs-module.h>
 #include "search-popup.hpp"
 static link_ui::PickerFilter *picker;
@@ -10,8 +10,8 @@ static link_ui::PickerFilter *picker;
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_version(void) { return HYBRID_VERSION; }
 MODULE_EXPORT uint32_t sunjoo_obs_link_contract(void) { return 2; }
-MODULE_EXPORT const char *obs_module_name(void) { return "OBS Link Controller"; }
-MODULE_EXPORT const char *obs_module_description(void) { return "OBS Link Controller clone-safe output / SunjooAn / " HYBRID_VERSION; }
+MODULE_EXPORT const char *obs_module_name(void) { return "SJ-Controller"; }
+MODULE_EXPORT const char *obs_module_description(void) { return "SJ-Controller clone-safe output / SunjooAn / " HYBRID_VERSION; }
 MODULE_EXPORT const char *obs_module_author(void) { return "SunjooAn"; }
 
 struct Output {
@@ -232,7 +232,7 @@ static bool audio(void *opaque, uint64_t *timestamp, obs_source_audio_mix *desti
     obs_source_release(source);
     return true;
 }
-static const char *name(void *) { return "OBS Link Controller"; }
+static const char *name(void *) { return "SJ-Controller"; }
 static obs_properties_t *properties(void *)
 {
     auto *props = obs_properties_create();
