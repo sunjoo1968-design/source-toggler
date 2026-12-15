@@ -1,8 +1,9 @@
 -- SJ-Controller / SunjooAn / camera-mix-hybrid required
 local obs = obslua
-local VERSION, AUTHOR = '0.5.0', 'SunjooAn'
+local VERSION, AUTHOR = '0.5.1', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
+local last_key, key_count = '없음', 0
 local me_count, linked_pending = 1, nil
 local script_settings = nil
 local loaded, sync_hotkeys = false, nil
@@ -481,10 +482,22 @@ local function reconcile_inputs(b)
     obs.obs_source_release(output)
 end
 
-local function switching(b)
-    if now_ms() < b.locked_until then return true end
+-- An off-air transition may get no render/audio callbacks, so OBS can keep
+-- its active flag forever. Only our own timed MIX may hold the input queue.
+local function settle_mix(b)
+    if b.locked_until == 0 or now_ms() < b.locked_until then return end
+    b.locked_until = 0
     local fade = b.number == 1 and b.fade or (b.engine and b.engine.fade)
-    return fade and obs.obs_transition_is_active and obs.obs_transition_is_active(fade)
+    if not fade or not obs.obs_transition_is_active(fade) then return end
+    local dest = obs.obs_transition_get_source(fade, obs.OBS_TRANSITION_SOURCE_B)
+    if dest then
+        obs.obs_transition_set(fade, dest)
+        obs.obs_source_release(dest)
+    end
+end
+local function switching(b)
+    settle_mix(b)
+    return b.locked_until > 0
 end
 
 local function prepared_source(b, index)
@@ -527,7 +540,7 @@ local function hybrid_snapshot(b, index)
 end
 local function execute_selection(b, source, index, mode, duration)
     if b.number > 1 then
-        if b.selected == index then return end
+        if b.selected == index and not b.restore_pending and b.locked_until == 0 then return end
         if not b.engine then log(b, '전체 적용을 먼저 실행하세요.'); return end
         sync_engine(b)
         local target = obs.obs_scene_get_source(b.engine.views[index])
@@ -544,7 +557,7 @@ local function execute_selection(b, source, index, mode, duration)
         b.selected = index
         hybrid_snapshot(b, index)
         obs.obs_data_set_int(script_settings, key(b.number, 'last_camera'), index)
-        b.locked_until = now_ms() + (mode == 'MIX' and duration + 50 or 0)
+        b.locked_until = mode == 'MIX' and (now_ms() + duration + 50) or 0
         return
     end
     local target = obs.obs_get_source_by_name(b.cameras[index])
@@ -553,7 +566,7 @@ local function execute_selection(b, source, index, mode, duration)
         log(b, 'ME1 입력 또는 전환을 찾을 수 없습니다.')
         return
     end
-    if not b.restore_pending and b.selected == index and obs.obs_transition_get_active_source then
+    if not b.restore_pending and b.locked_until == 0 and b.selected == index and obs.obs_transition_get_active_source then
         local active = obs.obs_transition_get_active_source(b.fade)
         local same = active and obs.obs_source_get_uuid(active) == obs.obs_source_get_uuid(target)
         if active then obs.obs_source_release(active) end
@@ -566,7 +579,7 @@ local function execute_selection(b, source, index, mode, duration)
             return
         end
         b.locked_until = now_ms() + duration + 50
-    elseif mode ~= 'MIX' then obs.obs_transition_set(b.fade, target) end
+    else b.locked_until = 0; obs.obs_transition_set(b.fade, target) end
     local data = obs.obs_data_create()
     obs.obs_data_set_string(data, 'live_uuid', obs.obs_source_get_uuid(b.fade))
     obs.obs_data_set_string(data, 'snapshot_uuid', obs.obs_source_get_uuid(target))
@@ -582,10 +595,10 @@ local function select_independent(b, index)
     if changing_collection then return end
     local chosen = b.mode
     linked_pending = nil
-    if b.restore_pending then b.pending = {index=index, mode=chosen, duration=b.duration}; return end
+    if b.restore_pending then b.pending = {index=index, mode=chosen, duration=b.duration, expires=now_ms()+2000}; return end
     local source = prepared_source(b, index)
     if source == nil then return end
-    if switching(b) then b.pending = {index = index, mode = chosen, duration = b.duration}
+    if chosen == 'MIX' and switching(b) then b.pending = {index = index, mode = chosen, duration = b.duration}
     else b.pending = nil; execute_selection(b, source, index, chosen, b.duration) end
     obs.obs_source_release(source)
 end
@@ -599,6 +612,7 @@ local function linked_request(index)
         if banks[n].restore_pending and #banks[n].cameras >= 2 then restoring = true end
     end
     if restoring then
+        request.expires = now_ms() + 2000
         for n = 1, me_count do banks[n].pending = nil end
         linked_pending = request
         return
@@ -660,11 +674,24 @@ end
 function camera_mix_tick()
     if changing_collection then return end
     restore_outputs()
+    local now = now_ms()
+    for n = 1, me_count do
+        local b = banks[n]
+        if not b.restore_pending then settle_mix(b) end
+        if b.pending and b.pending.expires and now >= b.pending.expires then
+            b.pending = nil
+            log(b, '입력 복구 지연으로 이전 전환을 취소했습니다. 준비 상태를 확인하세요.')
+        end
+    end
+    if linked_pending and linked_pending.expires and now >= linked_pending.expires then
+        linked_pending = nil
+        log(nil, 'ME 복구 지연으로 이전 연동 전환을 취소했습니다. 준비 상태를 확인하세요.')
+    end
     for n = 2, me_count do sync_engine(banks[n], true) end
     if linked_pending ~= nil then
         local request = linked_pending
         for n = 1, request.count do if banks[n].restore_pending then return end end
-        for n = 1, request.count do if switching(banks[n]) then return end end
+        for n = 1, request.count do if request.modes[n] == 'MIX' and switching(banks[n]) then return end end
         local sources, valid = {}, true
         for n = 1, request.count do
             sources[n] = prepared_source(banks[n], request.index)
@@ -1199,6 +1226,20 @@ function script_properties()
     local status = {}
     for n = 1, me_count do status[#status + 1] = 'ME' .. n .. ': ' .. (ready(banks[n]) and '준비됨' or '설정 필요') end
     obs.obs_properties_add_text(props, 'status', table.concat(status, ' / '), obs.OBS_TEXT_INFO)
+    local function key_status()
+        local state = {'최근 단축키: ' .. last_key .. ' · 수신 ' .. key_count .. '회'}
+        for n = 1, me_count do
+            local b = banks[n]
+            local phase = b.restore_pending and '준비 대기' or (b.locked_until > 0 and '전환 중' or b.mode)
+            state[#state+1] = 'ME' .. n .. ' ' .. phase .. ' / 카메라 ' .. (b.selected or '-')
+        end
+        return table.concat(state, ' · ')
+    end
+    obs.obs_properties_add_text(props, 'key_status', key_status(), obs.OBS_TEXT_INFO)
+    obs.obs_properties_add_button(props, 'check_keys', '단축키 수신 상태 확인 (전환 없음)', function()
+        obs.obs_property_set_description(obs.obs_properties_get(props, 'key_status'), key_status())
+        return true
+    end)
     local target = obs.obs_properties_add_list(props, 'control_target', '제어 대상', obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_INT)
     obs.obs_property_set_modified_callback(target, visibility)
     local mode = obs.obs_properties_add_list(global, 'mode', '공통 전환 타입 (모든 ME)', obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING)
@@ -1439,6 +1480,14 @@ function script_load(settings)
         end
         callbacks['me' .. n .. '_cut'] = function(pressed) if pressed and number <= me_count then set_mode('CUT', number) end end
         callbacks['me' .. n .. '_mix'] = function(pressed) if pressed and number <= me_count then set_mode('MIX', number) end end
+    end
+    for name, handler in pairs(callbacks) do
+        local action, label = handler, hotkey_label(name)
+        callbacks[name] = function(pressed)
+            if not pressed or not loaded or changing_collection then return end
+            last_key, key_count = label, key_count + 1
+            action(true)
+        end
     end
     loaded = true
     restore_outputs()
