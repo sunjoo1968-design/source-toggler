@@ -1,6 +1,6 @@
 -- SJ-Controller / SunjooAn / camera-mix-hybrid required
 local obs = obslua
-local VERSION, AUTHOR = '0.4.2', 'SunjooAn'
+local VERSION, AUTHOR = '0.5.0', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
 local me_count, linked_pending = 1, nil
@@ -326,13 +326,19 @@ local function release_engine(b)
     obs.obs_sceneitem_release(engine.base)
     b.engine = nil
 end
-local function sync_engine(b)
+local function sync_engine(b, periodic)
     if not b.engine then return end
+    local now = now_ms()
+    if periodic and b.engine.synced and now - b.engine.synced < 20 then return end
+    b.engine.synced = now
     if b.engine.item then copy_transform(b.engine.item, b.engine.base) end
     local source = obs.obs_get_source_by_name(b.manager)
     local manager = source and obs.obs_scene_from_source(source)
     if manager then
-        obs.obs_scene_prune_sources(manager)
+        if not b.engine.pruned or now - b.engine.pruned >= 500 then
+            obs.obs_scene_prune_sources(manager)
+            b.engine.pruned = now
+        end
         for i, name in ipairs(b.cameras) do
             local group = obs.obs_scene_get_group(manager, name)
             if group and b.engine.items[i] then copy_transform(group, b.engine.items[i]) end
@@ -434,6 +440,53 @@ local function create_scene(b)
     obs.script_log(obs.LOG_INFO, '[Camera MIX ME' .. b.number .. '] 출력 장면 준비 완료: ' .. b.scene)
     return true
 end
+local function same_input(i, source)
+    local id = obs.obs_data_get_string(script_settings, 'sj_input_uuid_' .. i)
+    return source and (id == '' or id == obs.obs_source_get_uuid(source))
+end
+
+local function reconcile_inputs(b)
+    if not script_settings or not obs.obs_get_source_by_uuid or #b.cameras < 2 then return end
+    local output = obs.obs_get_source_by_name(b.output)
+    if not output then return end
+    local data = obs.obs_source_get_settings(output)
+    if not controller_flag(data, 'output') then obs.obs_data_release(data); obs.obs_source_release(output); return end
+    local actual = read_array(data, 'sources')
+    local changed = false
+    for i, name in ipairs(b.cameras) do
+        if actual[i] == name then
+            local keyId = 'sj_input_uuid_' .. i
+            local id = obs.obs_data_get_string(script_settings, keyId)
+            local input
+            if id == '' then input = obs.obs_get_source_by_name(name)
+            else input = obs.obs_get_source_by_uuid(id) end
+            if input then
+                local current = obs.obs_source_get_name(input)
+                if id == '' then obs.obs_data_set_string(script_settings, keyId, obs.obs_source_get_uuid(input))
+                elseif current ~= name then
+                    actual[i], b.cameras[i], changed = current, current, true
+                    local pick = 'pick_' .. i
+                    if obs.obs_data_get_string(script_settings, pick) == name then obs.obs_data_set_string(script_settings, pick, current) end
+                end
+                obs.obs_source_release(input)
+            end
+        end
+    end
+    if changed then
+        write_array(script_settings, 'cameras', b.cameras)
+        write_array(data, 'sources', actual)
+        obs.obs_source_update(output, data)
+    end
+    obs.obs_data_release(data)
+    obs.obs_source_release(output)
+end
+
+local function switching(b)
+    if now_ms() < b.locked_until then return true end
+    local fade = b.number == 1 and b.fade or (b.engine and b.engine.fade)
+    return fade and obs.obs_transition_is_active and obs.obs_transition_is_active(fade)
+end
+
 local function prepared_source(b, index)
     if b.restore_pending then return nil end
     if index < 1 or index > #b.cameras then return nil end
@@ -449,7 +502,7 @@ local function prepared_source(b, index)
         local actual = read_array(data, 'sources'); obs.obs_data_release(data)
         -- Check the live input before committing any linked bank.
         local input = obs.obs_get_source_by_name(b.cameras[index])
-        valid = input ~= nil and #actual == #b.cameras
+        valid = same_input(index, input) and #actual == #b.cameras
         if input then obs.obs_source_release(input) end
         for i, name in ipairs(b.cameras) do if actual[i] ~= name then valid = false end end
     end
@@ -500,7 +553,13 @@ local function execute_selection(b, source, index, mode, duration)
         log(b, 'ME1 입력 또는 전환을 찾을 수 없습니다.')
         return
     end
-    if mode == 'MIX' and b.selected ~= index then
+    if not b.restore_pending and b.selected == index and obs.obs_transition_get_active_source then
+        local active = obs.obs_transition_get_active_source(b.fade)
+        local same = active and obs.obs_source_get_uuid(active) == obs.obs_source_get_uuid(target)
+        if active then obs.obs_source_release(active) end
+        if same then obs.obs_source_release(target); return end
+    end
+    if mode == 'MIX' then
         if not obs.obs_transition_start(b.fade, obs.OBS_TRANSITION_MODE_AUTO, duration, target) then
             obs.obs_source_release(target)
             log(b, 'MIX 시작 실패')
@@ -521,12 +580,13 @@ local function execute_selection(b, source, index, mode, duration)
 end
 local function select_independent(b, index)
     if changing_collection then return end
+    local chosen = b.mode
     linked_pending = nil
-    if b.restore_pending then b.pending = {index=index, mode=b.mode, duration=b.duration}; return end
+    if b.restore_pending then b.pending = {index=index, mode=chosen, duration=b.duration}; return end
     local source = prepared_source(b, index)
     if source == nil then return end
-    if now_ms() < b.locked_until then b.pending = {index = index, mode = b.mode, duration = b.duration}
-    else b.pending = nil; execute_selection(b, source, index, b.mode, b.duration) end
+    if switching(b) then b.pending = {index = index, mode = chosen, duration = b.duration}
+    else b.pending = nil; execute_selection(b, source, index, chosen, b.duration) end
     obs.obs_source_release(source)
 end
 local function linked_request(index)
@@ -558,6 +618,7 @@ end
 restore_outputs = function()
     if not loaded or now_ms() < restore_due then return end
     restore_due = now_ms() + 500
+    if banks[1] then reconcile_inputs(banks[1]) end
     for n = 1, me_count do
         local b = banks[n]
         if b.restore_pending and #b.cameras >= 2 then
@@ -569,7 +630,7 @@ restore_outputs = function()
                     local valid = #actual == #b.cameras
                     for i, name in ipairs(b.cameras) do
                         local input = obs.obs_get_source_by_name(name)
-                        if not input or not obs.obs_scene_from_source(input) or forbidden_source(input, {}) or actual[i] ~= name then valid = false end
+                        if not same_input(i, input) or not obs.obs_scene_from_source(input) or forbidden_source(input, {}) or actual[i] ~= name then valid = false end
                         if input then obs.obs_source_release(input) end
                     end
                     if valid then
@@ -599,12 +660,11 @@ end
 function camera_mix_tick()
     if changing_collection then return end
     restore_outputs()
-    local tick_time = now_ms()
-    for n = 2, me_count do sync_engine(banks[n]) end
+    for n = 2, me_count do sync_engine(banks[n], true) end
     if linked_pending ~= nil then
         local request = linked_pending
         for n = 1, request.count do if banks[n].restore_pending then return end end
-        for n = 1, request.count do if now_ms() < banks[n].locked_until then return end end
+        for n = 1, request.count do if switching(banks[n]) then return end end
         local sources, valid = {}, true
         for n = 1, request.count do
             sources[n] = prepared_source(banks[n], request.index)
@@ -618,7 +678,7 @@ function camera_mix_tick()
     end
     for n = 1, me_count do
         local b = banks[n]
-        if b.pending ~= nil and not b.restore_pending and now_ms() >= b.locked_until then
+        if b.pending ~= nil and not b.restore_pending and not switching(b) then
             local request = b.pending
             b.pending = nil
             local source = prepared_source(b, request.index)
@@ -1011,6 +1071,11 @@ local function setup_all()
             b.cameras, b.wrap = picks, false
             if not create_scene(b) then b.cameras, b.wrap = old_cameras, old_wrap; return false end
             write_array(script_settings, 'cameras', picks)
+            for i, name in ipairs(picks) do
+                local input = obs.obs_get_source_by_name(name)
+                obs.obs_data_set_string(script_settings, 'sj_input_uuid_' .. i, input and obs.obs_source_get_uuid(input) or '')
+                if input then obs.obs_source_release(input) end
+            end
             obs.obs_data_set_bool(script_settings, 'wrap', false)
         else
             for i = 1, count do picks[i] = obs.obs_data_get_string(script_settings, key(n, 'pick_' .. i)) end
