@@ -31,3 +31,5 @@ if(LINK_TEST_SEARCH)
   target_link_libraries(controller-search-test PRIVATE Qt6::Widgets)
   target_compile_options(controller-search-test PRIVATE /utf-8)
 endif()
+
+set_target_properties(camera-mix-hybrid PROPERTIES OUTPUT_NAME sj-controller)

@@ -4,7 +4,7 @@ base=Path(__file__).with_name('native-groups.py')
 code=base.read_text(encoding='utf-8')
 marker="    print('PASS: full-frame MIX no brightness dip"
 probe='''    module = P()
-    dll = root / '.local/hybrid/build/Release/camera-mix-hybrid.dll'
+    dll = root / '.local/hybrid/build/Release/sj-controller.dll'
     assert open_module(C.byref(module), str(dll).encode(), str(root).encode()) == 0
     assert api('obs_init_module', C.c_bool, P)(module)
     uuid = api('obs_source_get_uuid', C.c_char_p, P)

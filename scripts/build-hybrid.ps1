@@ -17,7 +17,7 @@ cmake --build $hybridBuild --config Release
 if ($LASTEXITCODE -ne 0) { throw 'CMake build failed' }
 $hybridPackage = Join-Path $hybridRoot "release/camera-mix-hybrid-$hybridVersion"
 New-Item -ItemType Directory -Force "$hybridPackage/obs-plugins/64bit", "$hybridPackage/scripts", "$hybridPackage/native/camera-mix-hybrid", "$hybridPackage/vendor", "$hybridPackage/docs", "$hybridPackage/tests/fixtures" | Out-Null
-Copy-Item -LiteralPath "$hybridBuild/Release/camera-mix-hybrid.dll" -Destination "$hybridPackage/obs-plugins/64bit" -Force
+Copy-Item -LiteralPath "$hybridBuild/Release/sj-controller.dll" -Destination "$hybridPackage/obs-plugins/64bit" -Force
 Copy-Item -LiteralPath $hybridLua -Destination "$hybridPackage/scripts" -Force
 Copy-Item -LiteralPath (Join-Path $hybridRoot 'native/camera-mix-hybrid/output.cpp'), (Join-Path $hybridRoot 'native/camera-mix-hybrid/CMakeLists.txt'), (Join-Path $hybridRoot 'native/camera-mix-hybrid/LICENSE') -Destination "$hybridPackage/native/camera-mix-hybrid" -Force
 Copy-Item -LiteralPath (Join-Path $hybridRoot 'docs/HYBRID_GUIDE.md') -Destination "$hybridPackage/README.md" -Force
@@ -47,7 +47,7 @@ if ($PrepareTestRuntime) {
             Copy-Item -LiteralPath "$ObsInstallDir/data/obs-plugins/$hybridPlugin" -Destination "$hybridSandbox/data/obs-plugins" -Recurse -Force
         }
     }
-    Copy-Item -LiteralPath "$hybridBuild/Release/camera-mix-hybrid.dll" -Destination "$hybridSandbox/obs-plugins/64bit" -Force
+    Copy-Item -LiteralPath "$hybridBuild/Release/sj-controller.dll" -Destination "$hybridSandbox/obs-plugins/64bit" -Force
     Set-Content -LiteralPath "$hybridSandbox/portable_mode.txt" -Value ''
 }
 Write-Output "Camera MIX Hybrid $hybridVersion / SunjooAn — $hybridPackage.zip"

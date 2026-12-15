@@ -1,6 +1,6 @@
--- SJ-Controller / SunjooAn / camera-mix-hybrid required
+-- SJ-Controller / SunjooAn / sj-controller required
 local obs = obslua
-local VERSION, AUTHOR = '0.5.4', 'SunjooAn'
+local VERSION, AUTHOR = '0.5.5', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
 local last_key, key_count = '없음', 0
@@ -207,7 +207,7 @@ local function ensure_layouts(b)
     end
     return true
 end
-local function apply_list(b)
+local function apply_list(b, program)
     if now_ms() < b.locked_until then log(b, '전환이 끝난 뒤 적용하세요.'); return false end
     if b.number > 1 then
         local source = obs.obs_get_source_by_name(b.manager)
@@ -228,7 +228,8 @@ local function apply_list(b)
     obs.obs_data_set_bool(settings, 'camera_mix_hybrid_output', true)
     write_array(settings, 'sources', input_names(b))
     local fade = main_fade(b)
-    local first = obs.obs_get_source_by_name(b.cameras[1])
+    local selected = program or 1
+    local first = obs.obs_get_source_by_name(b.cameras[selected])
     if not fade or not first then
         if source then obs.obs_source_release(source) end
         if first then obs.obs_source_release(first) end
@@ -252,8 +253,8 @@ local function apply_list(b)
     obs.obs_data_release(settings)
     obs.obs_source_release(source)
     b.pending, linked_pending = nil, nil
-    b.selected, b.restore_pending = 1, false
-    obs.obs_data_set_int(script_settings, key(b.number, 'last_camera'), 1)
+    b.selected, b.restore_pending = selected, false
+    obs.obs_data_set_int(script_settings, key(b.number, 'last_camera'), selected)
     return true
 end
 local function copy_transform(from, to)
@@ -456,7 +457,7 @@ local function ensure_engine(b, output_scene)
     obs.obs_source_release(manager_source)
     return true
 end
-local function create_scene(b)
+local function create_scene(b, program)
     local existing = obs.obs_get_source_by_name(b.scene)
     local scene, count, connected
     if existing ~= nil then
@@ -466,7 +467,7 @@ local function create_scene(b)
             log(b, '기존 장면에 다른 소스가 있습니다. 새 장면 이름을 지정하거나 출력을 직접 추가하세요.'); return false
         end
     end
-    if not apply_list(b) then
+    if not apply_list(b, program) then
         if existing ~= nil then obs.obs_source_release(existing) end
         return false
     end
@@ -936,7 +937,8 @@ local function apply_names()
     end
     return true
 end
-local function convert_groups(b)
+local function convert_groups(b, program)
+    local selected = program or 1
     local source = obs.obs_get_source_by_name(b.manager)
     local manager = source and obs.obs_scene_from_source(source)
     if source then
@@ -1012,12 +1014,12 @@ local function convert_groups(b)
     for _, item in ipairs(items or {}) do
         if obs.obs_sceneitem_is_group(item) then
             obs.obs_sceneitem_set_transition(item, true, nil); obs.obs_sceneitem_set_transition(item, false, nil)
-            obs.obs_sceneitem_set_visible(item, obs.obs_source_get_name(obs.obs_sceneitem_get_source(item)) == groups[1])
+            obs.obs_sceneitem_set_visible(item, obs.obs_source_get_name(obs.obs_sceneitem_get_source(item)) == groups[selected])
         end
     end
     if items then obs.sceneitem_list_release(items) end
     if source then obs.obs_source_release(source) else obs.obs_scene_release(manager) end
-    b.cameras, b.wrap, b.selected = groups, false, 1
+    b.cameras, b.wrap, b.selected = groups, false, selected
     write_array(script_settings, key(b.number, 'cameras'), groups)
     for i, name in ipairs(groups) do slots[i] = name end
     write_array(script_settings, key(b.number, 'slots'), slots)
@@ -1055,7 +1057,7 @@ local function reuse_existing(b)
     return true
 end
 function script_description()
-    return 'SJ-Controller\n개발판: Lua + 복제 지원 플러그인 / ME1~ME8 / OBS 재시작 시 마지막 카메라와 설정 자동 복원\n글로벌 옵션에서 ME 이름·공통 전환 타입과 시간을 지정하세요.\nME1: 기존 장면 전환. ME2 이후: 배치 포함 화면을 하나의 Fade로 MIX.\n입력 교체 시 그룹의 배치와 추가 항목을 유지합니다.\n전체 적용 버튼을 누르면 카메라 1로 전환됩니다.'
+    return 'SJ-Controller\n개발판: Lua + 복제 지원 플러그인 / ME1~ME8 / OBS 재시작 시 카메라 2(센터)로 시작\n글로벌 옵션에서 ME 이름·공통 전환 타입과 시간을 지정하세요.\nME1: 기존 장면 전환. ME2 이후: 배치 포함 화면을 하나의 Fade로 MIX.\n입력 교체 시 그룹의 배치와 추가 항목을 유지합니다.\n전체 적용 시 각 ME의 현재 송출 카메라를 유지합니다.'
 end
 
 local function original_input(b, index)
@@ -1139,9 +1141,43 @@ local function recover_controller(settings)
     return count == 1
 end
 
+-- Snapshot the live selection before names or group contents are changed.
+local function keep_program(b)
+    if switching(b) or b.pending or linked_pending then
+        log(b, '카메라 전환이 끝난 뒤 전체 적용하세요.')
+        return nil
+    end
+    local index = b.selected
+    local fade = b.number == 1 and b.fade or (b.engine and b.engine.fade)
+    if fade and obs.obs_transition_get_active_source then
+        local active = obs.obs_transition_get_active_source(fade)
+        if active then
+            for i, name in ipairs(b.cameras) do
+                if b.number == 1 and obs.obs_source_get_name(active) == name then index = i; break end
+                if b.number > 1 and b.engine.views[i] and obs.obs_source_get_uuid(active) ==
+                    obs.obs_source_get_uuid(obs.obs_scene_get_source(b.engine.views[i])) then index = i; break end
+            end
+            obs.obs_source_release(active)
+        end
+    end
+    if not index or not b.cameras[index] then return 2 end
+    local current = original_input(b, index)
+    local count = obs.obs_data_get_int(script_settings, key(b.number, 'setup_count'))
+    for i = 1, math.min(count, MAX_CAM) do
+        if obs.obs_data_get_string(script_settings, key(b.number, 'pick_' .. i)) == current then return i end
+    end
+    log(b, '전체 적용 중단: 현재 송출 중인 입력이 목록에 없습니다. 다른 카메라로 전환한 뒤 적용하세요.')
+    return nil
+end
+
 local function setup_all()
     if not obs.obs_source_get_display_name('camera_mix_hybrid_output') then
         log(nil, 'SJ-Controller 출력 플러그인을 먼저 설치하세요.'); return false
+    end
+    local program = {}
+    for n = 1, me_count do
+        program[n] = keep_program(banks[n])
+        if not program[n] then return false end
     end
     if not apply_names() then return false end
     -- Preflight every bank before creating any output.
@@ -1211,7 +1247,7 @@ local function setup_all()
         local old_cameras, old_wrap = b.cameras, b.wrap
         if n == 1 then
             b.cameras, b.wrap = picks, false
-            if not create_scene(b) then b.cameras, b.wrap = old_cameras, old_wrap; return false end
+            if not create_scene(b, program[n]) then b.cameras, b.wrap = old_cameras, old_wrap; return false end
             write_array(script_settings, 'cameras', picks)
             for i, name in ipairs(picks) do
                 local input = obs.obs_get_source_by_name(name)
@@ -1222,7 +1258,7 @@ local function setup_all()
         else
             for i = 1, count do picks[i] = obs.obs_data_get_string(script_settings, key(n, 'pick_' .. i)) end
             b.cameras, b.wrap = picks, false
-            if not convert_groups(b) then b.cameras, b.wrap = old_cameras, old_wrap; return false end
+            if not convert_groups(b, program[n]) then b.cameras, b.wrap = old_cameras, old_wrap; return false end
             reconcile_groups(b, true)
             if not create_scene(b) then return false end
         end
@@ -1367,7 +1403,7 @@ function script_properties()
     obs.obs_properties_add_int(global, 'duration', '공통 MIX 시간 (ms)', 50, 5000, 10)
     local advanced = obs.obs_properties_add_bool(props, 'show_settings', '카메라·화면 설정 열기')
     obs.obs_property_set_modified_callback(advanced, visibility)
-    obs.obs_properties_add_text(props, 'setup_help', 'ME1 = 카메라 장면 그대로 전환 / ME2 이후 = 카메라별 그룹 배치\n① 설정할 ME 선택 → ② 목록에서 입력 선택 → ③ 아래 전체 적용\n적용 시 모든 ME가 카메라 1로 전환됩니다.', obs.OBS_TEXT_INFO)
+    obs.obs_properties_add_text(props, 'setup_help', 'ME1 = 카메라 장면 그대로 전환 / ME2 이후 = 카메라별 그룹 배치\n① 설정할 ME 선택 → ② 목록에서 입력 선택 → ③ 아래 전체 적용\n전체 적용 시 현재 송출 카메라 유지 / OBS 재시작 시 카메라 2로 시작', obs.OBS_TEXT_INFO)
     local expert = obs.obs_properties_add_bool(props, 'expert_settings', '고급 설정 (사용하지 않음)')
     obs.obs_property_set_modified_callback(expert, visibility)
     obs.obs_properties_add_button(props, 'refresh_sources', 'OBS 소스 목록 / 준비 상태 새로고침', function() refresh_options(props); return true end)
@@ -1637,6 +1673,17 @@ function script_load(settings)
                     obs.obs_hotkey_load(id, array)
                     obs.obs_data_array_release(array)
                 end
+            end
+            -- FINISHED_LOADING is a process startup event, not a script reload or collection switch.
+            if event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING then
+                for n = 1, me_count do
+                    local b = banks[n]
+                    if #b.cameras >= 2 then
+                        b.selected, b.restore_pending = 2, true
+                        b.pending, b.locked_until = nil, 0
+                    end
+                end
+                linked_pending = nil
             end
             restore_due = 0
             restore_outputs()
