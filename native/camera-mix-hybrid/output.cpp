@@ -6,6 +6,7 @@ static link_ui::PickerFilter *picker;
 #include <cstring>
 #include <algorithm>
 #include <util/platform.h>
+#include "picture-cache.hpp"
 
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_version(void) { return HYBRID_VERSION; }
@@ -23,16 +24,18 @@ struct Output {
     float capturedTime = 0.0f;
     uint64_t capturedAt = 0;
     uint32_t duration = 300;
+    PictureCache pictures;
 };
-static obs_source_t *duplicate_camera(obs_source_t *target)
+static obs_source_t *duplicate_camera(obs_source_t *target, PictureCache *cache)
 {
     if (obs_source_get_type(target) == OBS_SOURCE_TYPE_TRANSITION) {
         auto *active = obs_transition_get_active_source(target);
-        auto *result = active ? duplicate_camera(active) : nullptr;
+        auto *result = active ? duplicate_camera(active, cache) : nullptr;
         obs_source_release(active);
         return result;
     }
-    auto *copy = obs_source_duplicate(target, obs_source_get_name(target), true);
+    auto *copy = cache ? cache->snapshot(target) : nullptr;
+    if (!copy) copy = obs_source_duplicate(target, obs_source_get_name(target), true);
     if (copy && copy != target) {
         auto *meta = obs_source_get_private_settings(copy);
         auto *origin = obs_source_get_private_settings(target);
@@ -55,7 +58,7 @@ static obs_source_t *active_fade(obs_source_t *source)
     }, &result);
     return result;
 }
-static obs_source_t *copy_mix(Output *output, obs_source_t *source)
+static obs_source_t *copy_mix(Output *output, obs_source_t *source, PictureCache *cache)
 {
     auto *fade = active_fade(source);
     if (!fade) return nullptr;
@@ -68,8 +71,8 @@ static obs_source_t *copy_mix(Output *output, obs_source_t *source)
     obs_source_release(checkA); obs_source_release(checkB);
     obs_source_t *copy = nullptr;
     if (stable) {
-        auto *copyA = duplicate_camera(a);
-        auto *copyB = duplicate_camera(b);
+        auto *copyA = duplicate_camera(a, cache);
+        auto *copyB = duplicate_camera(b, cache);
         if (copyA && copyB) {
             copy = obs_source_create_private("fade_transition", "OBS Link Frozen MIX", nullptr);
             if (copy) {
@@ -161,8 +164,14 @@ static void *create(obs_data_t *settings, obs_source_t *source)
         auto *target = obs_get_source_by_uuid(obs_data_get_string(settings, "frozen_uuid"));
         if (!target) target = obs_get_source_by_uuid(obs_data_get_string(settings, "snapshot_uuid"));
         if (target) {
-            auto *copy = copy_mix(output, *obs_data_get_string(settings, "frozen_uuid") ? target : live);
-            if (!copy) copy = duplicate_camera(target);
+            auto *owner = obs_get_source_by_uuid(obs_data_get_string(settings, "sj_cache_owner"));
+            auto *original = owner && !obs_obj_is_private(owner) &&
+                !strcmp(obs_source_get_unversioned_id(owner), "camera_mix_hybrid_output")
+                ? static_cast<Output *>(obs_obj_get_data(owner)) : nullptr;
+            auto *cache = original ? &original->pictures : nullptr;
+            auto *copy = copy_mix(output, *obs_data_get_string(settings, "frozen_uuid") ? target : live, cache);
+            if (!copy) copy = duplicate_camera(target, cache);
+            obs_source_release(owner);
             if (copy) {
                 obs_data_set_string(settings, "frozen_uuid", obs_source_get_uuid(copy));
             }
@@ -176,6 +185,13 @@ static void *create(obs_data_t *settings, obs_source_t *source)
     } else output->child = live;
     proc_handler_add(obs_source_get_proc_handler(source),
         "void obs_link_state_v1(out ptr a, out ptr b, out float progress, out bool frozen)", link_state, output);
+    if (!output->frozen)
+        proc_handler_add(obs_source_get_proc_handler(source), "void sj_prepare_png(in string uuid)",
+            [](void *ptr, calldata_t *cd) {
+                auto *src = obs_get_source_by_uuid(calldata_string(cd, "uuid"));
+                if (src) static_cast<Output *>(ptr)->pictures.snapshot(src, true);
+                obs_source_release(src);
+            }, output);
     return output;
 }
 static void tick(void *opaque, float)

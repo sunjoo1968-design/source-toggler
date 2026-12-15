@@ -1,6 +1,6 @@
 -- SJ-Controller / SunjooAn / camera-mix-hybrid required
 local obs = obslua
-local VERSION, AUTHOR = '0.5.3', 'SunjooAn'
+local VERSION, AUTHOR = '0.5.4', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
 local last_key, key_count = '없음', 0
@@ -323,7 +323,27 @@ local function connect_hybrid_me1(b, scene)
     if snapshot then obs.obs_source_release(snapshot) end
     obs.obs_source_release(live)
     if not wrapper then return false end
+    -- Both the hidden base and the preview wrapper are duplicated by Studio Mode.
+    local function use_cache(source)
+        if not source then return end
+        local settings = obs.obs_source_get_settings(source)
+        obs.obs_data_set_string(settings, 'sj_cache_owner', obs.obs_source_get_uuid(wrapper))
+        obs.obs_data_release(settings)
+    end
+    use_cache(wrapper)
     local base = obs.obs_scene_find_source(scene, b.output)
+    if base then use_cache(obs.obs_sceneitem_get_source(base)) end
+    local proc = obs.obs_source_get_proc_handler(wrapper)
+    for i,name in ipairs(b.cameras) do
+        local input = obs.obs_get_source_by_name(name)
+        if input then
+            local data = obs.calldata_create()
+            obs.calldata_set_string(data, 'uuid', obs.obs_source_get_uuid(input))
+            obs.proc_handler_call(proc, 'sj_prepare_png', data)
+            obs.calldata_destroy(data)
+            obs.obs_source_release(input)
+        end
+    end
     local item = obs.obs_scene_find_source(scene, obs.obs_source_get_name(wrapper))
     if not item then item = obs.obs_scene_add(scene, wrapper); if base and item then copy_transform(base, item) end end
     local items = obs.obs_scene_enum_items(scene)
