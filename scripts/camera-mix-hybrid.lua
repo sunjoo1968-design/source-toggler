@@ -1,6 +1,6 @@
 -- SJ-Controller / SunjooAn / camera-mix-hybrid required
 local obs = obslua
-local VERSION, AUTHOR = '0.5.1', 'SunjooAn'
+local VERSION, AUTHOR = '0.5.3', 'SunjooAn'
 local MAX_ME, MAX_CAM = 8, 16
 local banks, hotkeys, callbacks = {}, {}, {}
 local last_key, key_count = '없음', 0
@@ -24,6 +24,35 @@ local function create_main_scene(name)
     return scene
 end
 local function now_ms() return obs.os_gettime_ns() / 1000000 end
+local key_time, result_time, key_result = 0, 0, '대기'
+local function key_report(text, sequence)
+    if sequence and sequence ~= key_count then return end
+    key_result, result_time = text, now_ms()
+end
+local function key_conflicts()
+    local seen, conflicts = {}, {}
+    for name,id in pairs(hotkeys) do
+        local bindings = obs.obs_hotkey_save(id)
+        if bindings then
+            for i=0,obs.obs_data_array_count(bindings)-1 do
+                local entry = obs.obs_data_array_item(bindings,i)
+                local code = obs.obs_data_get_string(entry,'key')
+                if code ~= '' and code ~= 'OBS_KEY_NONE' then
+                    for _,mod in ipairs({'shift','control','alt','command'}) do
+                        if obs.obs_data_get_bool(entry,mod) then code = mod .. '+' .. code end
+                    end
+                    if seen[code] and seen[code] ~= name then
+                        conflicts[#conflicts+1] = code .. ' (' .. seen[code] .. ' / ' .. name .. ')'
+                    end
+                    seen[code] = name
+                end
+                obs.obs_data_release(entry)
+            end
+            obs.obs_data_array_release(bindings)
+        end
+    end
+    return table.concat(conflicts, ', ')
+end
 local function controller_flag(data, role)
     -- Read previous hidden metadata while writing only the controller namespace.
     return obs.obs_data_get_bool(data, 'camera_mix_hybrid_' .. role)
@@ -500,6 +529,58 @@ local function switching(b)
     return b.locked_until > 0
 end
 
+local function group_id(b, i)
+    return key(b.number, 'sj_group_uuid_' .. i)
+end
+
+local function matches_group(b, manager, i, name)
+    local item = manager and obs.obs_scene_get_group(manager, name)
+    return item and obs.obs_source_get_uuid(obs.obs_sceneitem_get_source(item)) ==
+        obs.obs_data_get_string(script_settings, group_id(b, i))
+end
+
+local function reconcile_groups(b, explicit)
+    if not script_settings or #b.cameras < 2 then return end
+    local source = obs.obs_get_source_by_name(b.manager)
+    if not source then return end
+    local manager = obs.obs_scene_from_source(source)
+    local changed, items = false, nil
+    local slots = read_array(script_settings, key(b.number, 'slots'))
+    for i, name in ipairs(b.cameras) do
+        local id = obs.obs_data_get_string(script_settings, group_id(b, i))
+        if explicit or id == '' then
+            local item = manager and obs.obs_scene_get_group(manager, name)
+            if item then
+                obs.obs_data_set_string(script_settings, group_id(b, i),
+                    obs.obs_source_get_uuid(obs.obs_sceneitem_get_source(item)))
+            end
+        elseif manager and not matches_group(b, manager, i, name) then
+            items = items or obs.obs_scene_enum_items(manager)
+            for _, item in ipairs(items or {}) do
+                local group = obs.obs_sceneitem_get_source(item)
+                if obs.obs_source_get_uuid(group) == id then
+                    local current = obs.obs_source_get_name(group)
+                    if matches_group(b, manager, i, current) then
+                        b.cameras[i], changed = current, true
+                        if slots[i] == name then slots[i] = current end
+                        local pick = key(b.number, 'pick_' .. i)
+                        if obs.obs_data_get_string(script_settings, pick) == name then
+                            obs.obs_data_set_string(script_settings, pick, current)
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if items then obs.sceneitem_list_release(items) end
+    obs.obs_source_release(source)
+    if changed then
+        write_array(script_settings, key(b.number, 'cameras'), b.cameras)
+        write_array(script_settings, key(b.number, 'slots'), slots)
+    end
+end
+
 local function prepared_source(b, index)
     if b.restore_pending then return nil end
     if index < 1 or index > #b.cameras then return nil end
@@ -509,7 +590,7 @@ local function prepared_source(b, index)
     if b.number > 1 then
         local scene = obs.obs_scene_from_source(source)
         valid = b.engine ~= nil and #b.engine.views == #b.cameras
-        for _, name in ipairs(b.cameras) do if not obs.obs_scene_get_group(scene, name) then valid = false end end
+        for i, name in ipairs(b.cameras) do if not matches_group(b, scene, i, name) then valid = false end end
     else
         local data = obs.obs_source_get_settings(source)
         local actual = read_array(data, 'sources'); obs.obs_data_release(data)
@@ -540,13 +621,26 @@ local function hybrid_snapshot(b, index)
 end
 local function execute_selection(b, source, index, mode, duration)
     if b.number > 1 then
-        if b.selected == index and not b.restore_pending and b.locked_until == 0 then return end
+
         if not b.engine then log(b, '전체 적용을 먼저 실행하세요.'); return end
         sync_engine(b)
         local target = obs.obs_scene_get_source(b.engine.views[index])
+        if b.selected == index and not b.restore_pending and b.locked_until == 0 and obs.obs_transition_get_active_source then
+            local active = obs.obs_transition_get_active_source(b.engine.fade)
+            local same = active and obs.obs_source_get_uuid(active) == obs.obs_source_get_uuid(target)
+            if active then obs.obs_source_release(active) end
+            if same then
+                local manager = obs.obs_scene_from_source(source)
+                for i,name in ipairs(b.cameras) do
+                    local item = obs.obs_scene_get_group(manager,name)
+                    if obs.obs_sceneitem_visible(item) ~= (i == index) then obs.obs_sceneitem_set_visible(item, i == index) end
+                end
+                return
+            end
+        end
         if mode == 'MIX' then
             if not obs.obs_transition_start(b.engine.fade, obs.OBS_TRANSITION_MODE_AUTO, duration, target) then
-                log(b, 'MIX 시작 실패'); return
+                log(b, 'MIX 시작 실패'); return false
             end
         else obs.obs_transition_set(b.engine.fade, target) end
         local scene = obs.obs_scene_from_source(source)
@@ -564,7 +658,7 @@ local function execute_selection(b, source, index, mode, duration)
     if not target or not main_fade(b) then
         if target then obs.obs_source_release(target) end
         log(b, 'ME1 입력 또는 전환을 찾을 수 없습니다.')
-        return
+        return false
     end
     if not b.restore_pending and b.locked_until == 0 and b.selected == index and obs.obs_transition_get_active_source then
         local active = obs.obs_transition_get_active_source(b.fade)
@@ -576,7 +670,7 @@ local function execute_selection(b, source, index, mode, duration)
         if not obs.obs_transition_start(b.fade, obs.OBS_TRANSITION_MODE_AUTO, duration, target) then
             obs.obs_source_release(target)
             log(b, 'MIX 시작 실패')
-            return
+            return false
         end
         b.locked_until = now_ms() + duration + 50
     else b.locked_until = 0; obs.obs_transition_set(b.fade, target) end
@@ -605,7 +699,7 @@ end
 local function linked_request(index)
     if changing_collection then return end
     if not validate_names() then return end
-    local request = {index = index, modes = {}, durations = {}, count = me_count}
+    local request = {sequence=key_count, index = index, modes = {}, durations = {}, count = me_count}
     local restoring = false
     for n = 1, me_count do
         request.modes[n], request.durations[n] = banks[n].mode, banks[n].duration
@@ -617,14 +711,8 @@ local function linked_request(index)
         linked_pending = request
         return
     end
-    local sources, valid = {}, true
-    for n = 1, me_count do
-        sources[n] = prepared_source(banks[n], index)
-        if sources[n] == nil then valid = false end
-        request.modes[n], request.durations[n] = banks[n].mode, banks[n].duration
-    end
-    for _, source in pairs(sources) do obs.obs_source_release(source) end
-    if not valid then log(nil, '연동 선택 취소: 모든 활성 ME의 목록과 출력을 먼저 준비하세요.'); return end
+    -- Validate every bank once, immediately before the linked commit in camera_mix_tick.
+    for n = 1, me_count do if index > #banks[n].cameras then key_report('취소 · ME' .. n .. ' 입력 없음'); return end end
     for n = 1, me_count do banks[n].pending = nil end
     linked_pending = request
     camera_mix_tick()
@@ -633,6 +721,7 @@ restore_outputs = function()
     if not loaded or now_ms() < restore_due then return end
     restore_due = now_ms() + 500
     if banks[1] then reconcile_inputs(banks[1]) end
+    for n = 2, me_count do reconcile_groups(banks[n], false) end
     for n = 1, me_count do
         local b = banks[n]
         if b.restore_pending and #b.cameras >= 2 then
@@ -659,7 +748,7 @@ restore_outputs = function()
             elseif source then
                 local manager = obs.obs_scene_from_source(source)
                 local valid = manager ~= nil
-                for _, name in ipairs(b.cameras) do if not manager or not obs.obs_scene_get_group(manager, name) then valid = false end end
+                for i, name in ipairs(b.cameras) do if not matches_group(b, manager, i, name) then valid = false end end
                 local output = obs.obs_get_source_by_name(b.scene)
                 local scene = output and obs.obs_scene_from_source(output)
                 local connected = false
@@ -684,6 +773,7 @@ function camera_mix_tick()
         end
     end
     if linked_pending and linked_pending.expires and now >= linked_pending.expires then
+        key_report('복구 시간 초과', linked_pending.sequence)
         linked_pending = nil
         log(nil, 'ME 복구 지연으로 이전 연동 전환을 취소했습니다. 준비 상태를 확인하세요.')
     end
@@ -695,11 +785,16 @@ function camera_mix_tick()
         local sources, valid = {}, true
         for n = 1, request.count do
             sources[n] = prepared_source(banks[n], request.index)
-            if sources[n] == nil then valid = false end
+            if sources[n] == nil then valid = false; key_report('취소 · ME' .. n .. ' 입력 또는 출력 확인', request.sequence) end
         end
         linked_pending = nil
         if valid then
-            for n = 1, request.count do execute_selection(banks[n], sources[n], request.index, request.modes[n], request.durations[n]) end
+            local failed = nil
+            for n = 1, request.count do
+                local ok = execute_selection(banks[n], sources[n], request.index, request.modes[n], request.durations[n])
+                if ok == false or banks[n].selected ~= request.index then failed = n end
+            end
+            key_report(failed and ('전환 오류 · ME' .. failed) or '연동 전환 처리', request.sequence)
         end
         for _, source in pairs(sources) do obs.obs_source_release(source) end
     end
@@ -1108,6 +1203,7 @@ local function setup_all()
             for i = 1, count do picks[i] = obs.obs_data_get_string(script_settings, key(n, 'pick_' .. i)) end
             b.cameras, b.wrap = picks, false
             if not convert_groups(b) then b.cameras, b.wrap = old_cameras, old_wrap; return false end
+            reconcile_groups(b, true)
             if not create_scene(b) then return false end
         end
     end
@@ -1228,6 +1324,9 @@ function script_properties()
     obs.obs_properties_add_text(props, 'status', table.concat(status, ' / '), obs.OBS_TEXT_INFO)
     local function key_status()
         local state = {'최근 단축키: ' .. last_key .. ' · 수신 ' .. key_count .. '회'}
+        if key_count > 0 then state[#state+1] = string.format('%s (%.1f ms)', key_result, result_time-key_time) end
+        local conflicts = key_conflicts()
+        if conflicts ~= '' then state[#state+1] = '중복 단축키 ' .. conflicts end
         for n = 1, me_count do
             local b = banks[n]
             local phase = b.restore_pending and '준비 대기' or (b.locked_until > 0 and '전환 중' or b.mode)
@@ -1486,7 +1585,10 @@ function script_load(settings)
         callbacks[name] = function(pressed)
             if not pressed or not loaded or changing_collection then return end
             last_key, key_count = label, key_count + 1
+            key_time = now_ms()
+            key_report('입력 수신')
             action(true)
+            if linked_pending and linked_pending.sequence == key_count then key_report('연동 전환 대기') end
         end
     end
     loaded = true
