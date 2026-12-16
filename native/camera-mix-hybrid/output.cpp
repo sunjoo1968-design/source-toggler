@@ -1,7 +1,7 @@
 // SJ-Controller / SunjooAn. SPDX-License-Identifier: GPL-2.0-or-later
 #include <obs-module.h>
-#include "search-popup.hpp"
-static link_ui::PickerFilter *picker;
+#include "controller.hpp"
+
 #include <mutex>
 #include <cstring>
 #include <algorithm>
@@ -268,11 +268,13 @@ MODULE_EXPORT bool obs_module_load(void)
     info.audio_render = audio; info.get_properties = properties;
     info.video_tick = tick;
     obs_register_source(&info);
-    if (qApp) { picker = new link_ui::PickerFilter; qApp->installEventFilter(picker); }
+    if (qApp) sj::install();
     return true;
 }
 
 MODULE_EXPORT void obs_module_unload(void)
 {
-    delete picker; picker = nullptr;
+    if (qApp) sj::uninstall();
 }
+
+MODULE_EXPORT void obs_module_post_load(void) { sj::postLoad(); }

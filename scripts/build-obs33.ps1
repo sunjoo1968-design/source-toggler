@@ -1,4 +1,4 @@
-param(
+﻿param(
  [Parameter(Mandatory=$true)][string]$ObsPath,
  [Parameter(Mandatory=$true)][string]$ObsSourceDir,
  [string]$QtPath = '',
@@ -25,12 +25,13 @@ foreach($linkModule in @('obs','obs-frontend-api')){
  if($LASTEXITCODE -ne 0){throw 'Import library failed'}
 }
 if($SourceSwitcher){$linkSource="$linkRoot/native/source-switcher-obs33";$linkBuild="$linkRoot/.local/obs33/source-switcher-build"}
-elseif(Test-Path "$linkRoot/scripts/camera-mix-hybrid.lua"){$linkSource="$linkRoot/native/camera-mix-hybrid";$linkBuild="$linkRoot/.local/obs33/controller-build"}
+elseif(Test-Path "$linkRoot/native/camera-mix-hybrid/controller.hpp"){$linkSource="$linkRoot/native/camera-mix-hybrid";$linkBuild="$linkRoot/.local/obs33/controller-build"}
 elseif(Test-Path "$linkRoot/source/hub/package.json"){$linkSource="$linkRoot/source/obs-tally-bridge";$linkBuild="$linkRoot/.build-tools/obs33-bridge"}
 elseif(Test-Path "$linkRoot/buildspec.json"){$linkSource="$linkRoot/cmake/obs33";$linkBuild="$linkRoot/build-obs33"}
 else{$linkSource=$linkRoot;$linkBuild="$linkRoot/build-obs33"}
 $linkArgs=@('-S',$linkSource,'-B',$linkBuild,'-G','Visual Studio 17 2022','-A','x64',"-DOBS_SOURCE_DIR=$ObsSourceDir","-DOBS_IMPORT_DIR=$linkImports")
 if($QtPath){$linkArgs+="-DCMAKE_PREFIX_PATH=$QtPath"}
+if($linkSource -like "*camera-mix-hybrid"){$linkArgs+="-DSJ_QA=OFF"}
 cmake @linkArgs
 if($LASTEXITCODE -ne 0){throw 'OBS33 configure failed'}
 cmake --build $linkBuild --config Release --parallel 2
@@ -38,3 +39,4 @@ if($LASTEXITCODE -ne 0){throw 'OBS33 build failed'}
 if($BuildHub -and (Test-Path "$linkRoot/source/hub/package.json")){
  & "$linkRoot/scripts/build-obs-compat.ps1" -ObsPath $ObsPath -ObsSourceDir $ObsSourceDir -ObsBuildDir $linkBuild -SkipDependencies
 }
+

@@ -2,8 +2,9 @@
 from pathlib import Path
 import json,shutil,zipfile,hashlib,re
 root=Path(__file__).resolve().parents[1]
-if (root/'scripts/camera-mix-hybrid.lua').exists():
- component='controller';legacy='camera-mix-hybrid';module='sj-controller';version=re.search("local VERSION, AUTHOR = '([^']+)'",(root/'scripts/camera-mix-hybrid.lua').read_text(encoding='utf-8'))[1];dll=root/'.local/obs33/controller-build/Release'/f'{module}.dll';display='Controller'
+if (root/"native/camera-mix-hybrid/controller.hpp").exists():
+ import subprocess
+ raise SystemExit(subprocess.call(["pwsh", "-NoProfile", "-File", str(root/"scripts/package-controller.ps1")]))
 elif (root/'source/hub/package.json').exists():
  component='tally';legacy='obs-tally-bridge';module='sj-tally';version=json.loads((root/'source/hub/package.json').read_text())['version'];dll=root/'.build-tools/obs33-bridge/Release'/f'{module}.dll';display='Tally'
 elif (root/'buildspec.json').exists():
@@ -20,12 +21,7 @@ data=stage/f'plugins/{module}/data';data.mkdir(parents=True,exist_ok=True)
 (data/'manifest.json').write_text(json.dumps(dict(name=module,id='com.sunjoo.obs-link.'+legacy,display_name='Sunjoo OBS Link '+display,version=version,os_arch='windows-x64',description='SunjooAn / OBS 33.0.0-rc1',urls={})),encoding='utf-8')
 copy('docs/OBS33.md','README.md');copy('docs/OBS33-VALIDATION.md','VALIDATION.md')
 # Build from the complete source ZIP using scripts/build-obs33.ps1.
-if component=='controller':
- copy('scripts/camera-mix-hybrid.lua','scripts/camera-mix-hybrid.lua')
- copy('scripts/camera-mix-hybrid.lua','source/scripts/camera-mix-hybrid.lua')
- for f in ('output.cpp','CMakeLists.txt','LICENSE'): copy('native/camera-mix-hybrid/'+f,'source/native/camera-mix-hybrid/'+f)
- for f in ('LICENSE-OBS','LICENSE-source-switcher'):copy('vendor/'+f,'licenses/'+f)
-elif component=='tally':
+if component=='tally':
  for name in ('vtally-server','vtally-web'):copy('source/hub/portable/'+('vtally-server.exe' if name=='vtally-server' else 'obs-single-build/vtally-web.exe'),'hub/'+name+'-obs.exe')
  shutil.copytree(root/'source/hub/firmware',stage/'hub/firmware',dirs_exist_ok=True)
  shutil.copytree(root/'source/obs-tally-bridge',stage/'source/obs-tally-bridge',dirs_exist_ok=True)
@@ -42,3 +38,4 @@ with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as z:
  for f in stage.rglob('*'):
   if f.is_file():z.write(f,f.relative_to(stage).as_posix())
 print(output,hashlib.sha256(output.read_bytes()).hexdigest())
+

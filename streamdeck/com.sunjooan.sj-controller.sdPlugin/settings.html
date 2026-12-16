@@ -1,0 +1,19 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>SJ-Controller</title>
+<style>body{font:13px 'Segoe UI',sans-serif;color:#ddd;background:#292929;margin:12px}label{display:flex;align-items:center;gap:12px;margin:10px}select{background:#414141;color:white;flex:1;padding:6px;border:0}footer{font-size:11px;color:#aaa;text-align:right}</style>
+<label>대상<select id="target"></select></label><label>번호<select id="camera"></select></label>
+<footer>OBS 독 → 도구 → Stream Deck · 이 PC<br>SunjooAn · v1.1.0</footer>
+<script>
+const target=document.getElementById("target"),camera=document.getElementById("camera");
+for(let i=1;i<=8;i++)target.add(new Option("ME"+i,i));
+for(let g of "ABCD")target.add(new Option("그룹 "+g,g));
+for(let k of ["all","cut","mix"])target.add(new Option(k.toUpperCase(),k));
+for(let i=1;i<=16;i++)camera.add(new Option("CAM "+i,i));
+function connectElgatoStreamDeckSocket(port,uuid,registration,info,actionInfo){
+ const ws=new WebSocket("ws://127.0.0.1:"+Number(port));
+ const settings=JSON.parse(actionInfo).payload.settings||{};
+ target.value=settings.target||"1";camera.value=settings.camera||2;
+ const update=()=>camera.disabled=["cut","mix"].includes(target.value);
+ update();ws.onopen=()=>ws.send(JSON.stringify({event:registration,uuid}));
+ target.onchange=camera.onchange=()=>{update();ws.send(JSON.stringify({event:"setSettings",context:uuid,payload:{target:target.value,camera:Number(camera.value)}}));};
+}
+</script></html>

@@ -1,0 +1,54 @@
+{
+  "Name": "SJ-Controller",
+  "Version": "1.1.0.0",
+  "Author": "SunjooAn",
+  "Description": "OBS 33 카메라 전환 · SunjooAn v1.1.0",
+  "UUID": "com.sunjooan.sj-controller",
+  "SDKVersion": 2,
+  "CodePath": "plugin.js",
+  "Nodejs": {
+    "Version": "20"
+  },
+  "Icon": "icon",
+  "Category": "SJ-Controller",
+  "CategoryIcon": "category",
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "6.9"
+  },
+  "Actions": [
+    {
+      "UUID": "com.sunjooan.sj-controller.switch",
+      "Name": "카메라 전환",
+      "Tooltip": "ME · 그룹 · CUT · MIX",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "settings.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ]
+    }
+  ]
+}

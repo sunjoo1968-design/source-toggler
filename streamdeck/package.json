@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@elgato/cli": "^1.10.7",
+    "@elgato/streamdeck": "^3.0.8",
+    "esbuild": "^0.28.2",
+    "ws": "8.23.3"
+  }
+}
