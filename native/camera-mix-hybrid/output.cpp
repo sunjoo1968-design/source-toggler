@@ -278,3 +278,34 @@ MODULE_EXPORT void obs_module_unload(void)
 }
 
 MODULE_EXPORT void obs_module_post_load(void) { sj::postLoad(); }
+
+#include <QThread>
+// UI thread only. Caller releases the returned data. Zero-based indices.
+MODULE_EXPORT obs_data_t *sj_controller_multiview_v1(int me,int camera,const char *expected) {
+    if(!qApp || QThread::currentThread()!=qApp->thread() || !sj::dock) return nullptr;
+    auto &o=*sj::dock;
+    if(!o.active||o.legacy||o.engines.size()!=o.banks.size()||o.banks.empty()) return nullptr;
+    QJsonArray banks;
+    for(int n=0;n<int(o.banks.size());++n){
+        auto &b=o.banks[n]; auto &e=o.engines[n];
+        if(b.cams.size()!=e.inputs.size()) return nullptr;
+        QJsonArray cams;
+        for(int i=0;i<int(e.inputs.size());++i){
+            auto &slot=e.inputs[i];
+            if(!slot.input) return nullptr;
+            cams.append(sj::J{{"uuid",QString::fromUtf8(obs_source_get_uuid(slot.input))},{"name",sj::title(slot.input)},{"alias",b.cams[i].alias},{"warning",o.alarms.contains(n*16+i)}});
+        }
+        banks.append(sj::J{{"label",b.label},{"group",b.groupNo},{"selected",e.selected},{"cameras",cams}});
+    }
+    sj::J state{{"banks",banks},{"linked",bool(o.linked)}};
+    if(camera>=0){
+        bool ok=false;
+        if(expected && !o.editor && !o.busy() && me>=0 && me<banks.size() && camera<int(o.banks[me].cams.size()) &&
+            QJsonDocument(state).toJson(QJsonDocument::Compact)==expected){
+            int g=o.banks[me].groupNo;
+            ok=o.switchMask(o.linked && g ? o.groupMask(g) : (1<<me),camera);
+        }
+        state["accepted"]=ok;
+    }
+    return obs_data_create_from_json(QJsonDocument(state).toJson(QJsonDocument::Compact).constData());
+}
