@@ -1,8 +1,8 @@
 {
-  "Name": "SJ-Controller",
-  "Version": "1.1.0.0",
+  "Name": "SJ-Controller Pro",
+  "Version": "2.1.4.0",
   "Author": "SunjooAn",
-  "Description": "OBS 33 카메라 전환 · SunjooAn v1.1.0",
+  "Description": "OBS 33 · ATEM · SunjooAn v2.1.4",
   "UUID": "com.sunjooan.sj-controller",
   "SDKVersion": 2,
   "CodePath": "plugin.js",
@@ -10,7 +10,7 @@
     "Version": "20"
   },
   "Icon": "icon",
-  "Category": "SJ-Controller",
+  "Category": "SJ-Controller Pro",
   "CategoryIcon": "category",
   "OS": [
     {
@@ -24,13 +24,13 @@
   "Actions": [
     {
       "UUID": "com.sunjooan.sj-controller.switch",
-      "Name": "카메라 전환",
-      "Tooltip": "ME · 그룹 · CUT · MIX",
+      "Name": "OBS 카메라 · ATEM 연동",
+      "Tooltip": "OBS 카메라 · ATEM 연동",
       "Icon": "category",
       "Controllers": [
         "Keypad"
       ],
-      "PropertyInspectorPath": "settings.html",
+      "PropertyInspectorPath": "compact.html",
       "DisableAutomaticStates": true,
       "States": [
         {
@@ -48,7 +48,385 @@
           "TitleAlignment": "middle",
           "FontSize": 12
         }
-      ]
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.combo",
+      "Name": "버튼 설정",
+      "Tooltip": "버튼 설정",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": true
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.mic",
+      "Name": "외부 마이크 전환",
+      "Tooltip": "외부 마이크 전환",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.audio",
+      "Name": "오디오 라우터",
+      "Tooltip": "오디오 라우터",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.live",
+      "Name": "LiveCG",
+      "Tooltip": "LiveCG",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.dsk",
+      "Name": "SJ-DSK",
+      "Tooltip": "SJ-DSK",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.transition",
+      "Name": "OBS 빠른 전환",
+      "Tooltip": "OBS 빠른 전환",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.scene",
+      "Name": "OBS 장면",
+      "Tooltip": "OBS 장면",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.visible",
+      "Name": "OBS 소스 표시",
+      "Tooltip": "OBS 소스 표시",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.atem",
+      "Name": "ATEM 카메라 · 매크로",
+      "Tooltip": "ATEM 카메라 · 매크로",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.media",
+      "Name": "Media Cue",
+      "Tooltip": "Media Cue",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.mute",
+      "Name": "OBS 음소거",
+      "Tooltip": "OBS 음소거",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.mode",
+      "Name": "이전 설정 검토",
+      "Tooltip": "이전 설정 검토",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "UUID": "com.sunjooan.sj-controller.cancel",
+      "Name": "전체 대기 취소",
+      "Tooltip": "전체 대기 취소",
+      "Icon": "category",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "compact.html",
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "idle",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "live",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        },
+        {
+          "Image": "warn",
+          "TitleAlignment": "middle",
+          "FontSize": 12
+        }
+      ],
+      "VisibleInActionsList": false
     }
   ]
 }

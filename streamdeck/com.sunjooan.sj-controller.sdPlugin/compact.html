@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" /><style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font:
+        12px "Segoe UI",
+        "Malgun Gothic",
+        sans-serif;
+      color: #f5f7fc;
+      background: #292929;
+      margin: 0;
+      padding: 5px 8px;
+    }
+    div,
+    footer,
+    header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 5px 0;
+    }
+    b {
+      color: #81b6ff;
+    }
+    span {
+      flex: 1;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+    button {
+      cursor: pointer;
+      background: #424752;
+      border: 0;
+      border-radius: 5px;
+      color: white;
+      padding: 7px;
+      flex: 1;
+      font: inherit;
+    }
+    button:hover {
+      filter: brightness(1.15);
+    }
+    #open {
+      display: block;
+      width: 100%;
+      background: #175fd8;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 10px;
+    }
+    small {
+      color: #bbb;
+    }
+    label {
+      white-space: nowrap;
+    }
+    input {
+      vertical-align: middle;
+      accent-color: #2476ef;
+    }
+    #msg {
+      color: #ffca80;
+    }
+    i {
+      color: #aaa;
+      font-style: normal;
+    }
+    i.on {
+      color: #54de9b;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <header>
+    <b>SJ-Controller Pro</b><span></span><i id="ctrl">● ME</i
+    ><i id="obs">● OBS</i><i id="atem">● ATEM</i>
+  </header>
+  <div><span id="name"></span><small id="count"></small></div>
+  <button id="open">⚙　설정 편집창 열기</button>
+  <div>
+    <button id="test">실행 테스트</button><button id="cancel">대기 취소</button
+    ><button id="browser">브라우저 편집</button>
+  </div>
+  <footer>
+    <label><input type="checkbox" id="auto" />키 선택 시 자동 열기</label
+    ><span></span><small>SunjooAn · v2.1.4</small>
+  </footer>
+  <span id="msg"></span>
+  <script>
+    const get = (id) => document.getElementById(id);
+    function connectElgatoStreamDeckSocket(
+      port,
+      uuid,
+      registration,
+      info,
+      actionInfo,
+    ) {
+      const ws = new WebSocket("ws://127.0.0.1:" + Number(port)),
+        ai = JSON.parse(actionInfo);
+      let s = ai.payload.settings || {};
+      const send = (op, extra = {}) =>
+        ws.send(
+          JSON.stringify({
+            event: "sendToPlugin",
+            context: uuid,
+            action: ai.action,
+            payload: { op, s, ...extra },
+          }),
+        );
+      function update() {
+        const cam = s.camera ? "CAM " + String(s.camera).padStart(2, "0") : "";
+        get("name").textContent =
+          s.title || cam || ai.action.split(".").pop().toUpperCase();
+        get("count").textContent =
+          "액션 " +
+          (s.steps?.filter((x) => x.enabled !== false).length ??
+            (ai.action.endsWith(".switch") ? 1 : 0)) +
+          "개";
+      }
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ event: registration, uuid }));
+        update();
+        send("select");
+        setInterval(() => {
+          if (ws.readyState === 1) send("light");
+        }, 4000);
+      };
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data),
+          v = m.payload || {};
+        if (m.event === "didReceiveSettings") {
+          s = v.settings;
+          update();
+          return;
+        }
+        if (m.event !== "sendToPropertyInspector") return;
+        if (v.sync) {
+          s = v.sync;
+          update();
+        }
+        if (v.status?.obsEnabled !== undefined) {
+          get("obs").hidden = get("ctrl").hidden = !v.status.obsEnabled;
+          get("atem").hidden = !v.status.atemEnabled;
+        }
+        if (v.status) {
+          get("ctrl").className = v.status.controller ? "on" : "";
+          get("obs").title = v.status.connection || "OBS WebSocket";
+          get("obs").className = v.status.obs ? "on" : "";
+          get("atem").className = Object.values(v.status.devices || {}).some(
+            (d) => d.online,
+          )
+            ? "on"
+            : "";
+        }
+        if (v.p) {
+          get("obs").hidden = get("ctrl").hidden = v.p.obsEnabled === false;
+          get("atem").hidden = !v.p.devices?.length;
+        }
+        if (v.p) get("auto").checked = !!v.p.autoOpen;
+        get("msg").textContent = v.error || v.note || "";
+      };
+      get("auto").onchange = () => send("auto", { on: get("auto").checked });
+      get("open").onclick = () => send("native");
+      get("browser").onclick = () => send("open");
+      get("cancel").onclick = () => send("cancel");
+      get("test").onclick = () => {
+        if (!s.steps?.length && !ai.action.endsWith(".switch")) {
+          get("msg").textContent = "설정을 먼저 저장하세요";
+          return;
+        }
+        if (confirm("실제 장비로 명령을 전송할까요?")) send("test");
+      };
+    }
+  </script>
+</html>

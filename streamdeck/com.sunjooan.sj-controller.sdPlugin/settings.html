@@ -1,19 +1,469 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><title>SJ-Controller</title>
-<style>body{font:13px 'Segoe UI',sans-serif;color:#ddd;background:#292929;margin:12px}label{display:flex;align-items:center;gap:12px;margin:10px}select{background:#414141;color:white;flex:1;padding:6px;border:0}footer{font-size:11px;color:#aaa;text-align:right}</style>
-<label>대상<select id="target"></select></label><label>번호<select id="camera"></select></label>
-<footer>OBS 독 → 도구 → Stream Deck · 이 PC<br>SunjooAn · v1.1.0</footer>
-<script>
-const target=document.getElementById("target"),camera=document.getElementById("camera");
-for(let i=1;i<=8;i++)target.add(new Option("ME"+i,i));
-for(let g of "ABCD")target.add(new Option("그룹 "+g,g));
-for(let k of ["all","cut","mix"])target.add(new Option(k.toUpperCase(),k));
-for(let i=1;i<=16;i++)camera.add(new Option("CAM "+i,i));
-function connectElgatoStreamDeckSocket(port,uuid,registration,info,actionInfo){
- const ws=new WebSocket("ws://127.0.0.1:"+Number(port));
- const settings=JSON.parse(actionInfo).payload.settings||{};
- target.value=settings.target||"1";camera.value=settings.camera||2;
- const update=()=>camera.disabled=["cut","mix"].includes(target.value);
- update();ws.onopen=()=>ws.send(JSON.stringify({event:registration,uuid}));
- target.onchange=camera.onchange=()=>{update();ws.send(JSON.stringify({event:"setSettings",context:uuid,payload:{target:target.value,camera:Number(camera.value)}}));};
-}
-</script></html>
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>SJ-Controller Pro · SunjooAn · v2.1.4</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #1b1e25;
+      color: #edf0f7;
+      font:
+        14px/1.5 "Segoe UI",
+        "Malgun Gothic",
+        sans-serif;
+    }
+    header,
+    footer,
+    .row,
+    nav,
+    label,
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      background: #15181e;
+      padding: 12px 18px;
+    }
+    header {
+      border-bottom: 1px solid #373e49;
+      font-size: 17px;
+    }
+    footer {
+      position: sticky;
+      bottom: 0;
+      z-index: 2;
+      font-size: 12px;
+    }
+    .grow {
+      flex: 1;
+    }
+    strong {
+      color: #62a4ff;
+      font-size: 21px;
+      font-style: italic;
+    }
+    main {
+      max-width: 1320px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 180px 1fr;
+    }
+    aside {
+      padding: 16px 10px;
+      background: #171a21;
+    }
+    aside button {
+      width: 100%;
+      text-align: left;
+      margin: 3px 0;
+      background: transparent;
+    }
+    section {
+      min-width: 0;
+      padding: 18px;
+    }
+    article,
+    details {
+      padding: 14px;
+      background: #232831;
+      border: 1px solid #3a404c;
+      border-radius: 9px;
+      margin: 10px 0;
+    }
+    h2,
+    h3 {
+      margin: 4px 0 10px;
+    }
+    textarea,
+    select,
+    input,
+    button {
+      font: inherit;
+      color: inherit;
+      background: #333944;
+      border: 1px solid #4b5461;
+      border-radius: 6px;
+      padding: 7px;
+      max-width: 100%;
+      min-width: 0;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      padding: 7px 12px;
+    }
+    button:hover {
+      border-color: #70afff;
+    }
+    button.primary,
+    .active {
+      background: #125cd5;
+      border-color: #2378fb;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    input[type="number"] {
+      width: 85px;
+    }
+    input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: #146aff;
+    }
+    label {
+      font-size: 13px;
+      color: #cdd5e1;
+      margin: 4px 0;
+    }
+    label select,
+    label input {
+      color: white;
+    }
+    small,
+    .hint {
+      color: #aab6ca;
+      font-size: 12px;
+    }
+    .ok {
+      color: #5ade93;
+    }
+    .err {
+      color: #ffb275;
+    }
+    .group {
+      color: #7db8ff;
+      font-weight: bold;
+      margin: 17px 0 5px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: bold;
+    }
+    .bar {
+      border-bottom: 1px solid #414956;
+      padding-bottom: 9px;
+      margin-bottom: 9px;
+    }
+    .bar button {
+      padding: 3px 8px;
+    }
+    .grip {
+      cursor: grab;
+      font-size: 18px;
+    }
+    .wait {
+      border-color: #936b27;
+    }
+    .off {
+      opacity: 0.62;
+    }
+    .link {
+      border-left: 3px solid #4283fd;
+      padding-left: 12px;
+      margin-top: 10px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 6px;
+      margin: 12px 0;
+    }
+    .grid button {
+      aspect-ratio: 1;
+      padding: 1px;
+      font-size: clamp(10px, 1.45vw, 19px);
+      background: linear-gradient(#373f4c, #191e25);
+      border: 1px solid #4a505c;
+    }
+    .grid .red {
+      background: #c52331;
+    }
+    .grid .green {
+      background: #138441;
+    }
+    .grid .purple {
+      background: #713bad;
+    }
+    .grid .blue {
+      background: #185ac1;
+    }
+    button.warn {
+      color: #ffbe73;
+    }
+    .badge {
+      display: inline-block;
+      color: #ffc660;
+    }
+    .pad {
+      margin: 10px 0;
+    }
+    .title {
+      font-size: 16px;
+      font-weight: bold;
+    }
+    .muted {
+      color: #8491a6;
+    }
+    #msg {
+      overflow-wrap: anywhere;
+    }
+    #simple {
+      padding: 10px;
+    }
+    .me {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    }
+    meter {
+      width: 100%;
+    }
+    @media (max-width: 760px) {
+      main {
+        display: block;
+      }
+      aside {
+        display: flex;
+        overflow: auto;
+        padding: 5px;
+      }
+      aside button {
+        white-space: nowrap;
+        width: auto;
+      }
+      section {
+        padding: 9px;
+      }
+      article,
+      details {
+        padding: 8px;
+      }
+      .grid {
+        grid-template-columns: repeat(4, 1fr);
+      }
+      header,
+      footer {
+        padding: 7px;
+      }
+      .bar {
+        gap: 4px;
+      }
+      body {
+        font-size: 13px;
+      }
+    }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    #root {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    main {
+      flex: 1;
+      width: 100%;
+    }
+    footer {
+      margin-top: auto;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+    }
+    .pick {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      max-width: 100%;
+      margin: 5px 0;
+      font-size: 13px;
+    }
+    .choose {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 110px;
+      max-width: min(370px, 100%);
+      text-align: left;
+      color: white;
+      background: #354051;
+    }
+    .chooser {
+      position: fixed;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #222833;
+      padding: 10px;
+      border-radius: 9px;
+      box-shadow: 0 8px 36px #000b;
+      border: 1px solid #4976bb;
+    }
+    .choices,
+    .treeRows {
+      overflow: auto;
+      max-height: 275px;
+      overscroll-behavior: contain;
+    }
+    .choices button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      font-weight: 400;
+      overflow-wrap: anywhere;
+    }
+    .choices button.mark {
+      background: #145bc6;
+    }
+    .choices small {
+      display: block;
+      padding: 5px;
+      color: #90b9ff;
+    }
+    button.missing,
+    .missing {
+      color: #ff9b91;
+      border-color: #d96c65;
+    }
+    .node {
+      border-bottom: 1px solid #383e48;
+      padding: 4px;
+    }
+    .node button {
+      font-size: 12px;
+      padding: 3px 7px;
+    }
+    .tree,
+    .mediaInfo,
+    .summary {
+      padding: 10px;
+      background: #181c23;
+      margin: 8px 0;
+      border-radius: 6px;
+    }
+    .preview img {
+      max-width: 100%;
+      display: block;
+      margin: 5px 0;
+      max-height: 210px;
+    }
+    .me {
+      grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+    }
+    #msg {
+      max-height: 46px;
+      overflow: auto;
+    }
+    .keyPreview {
+      width: 104px;
+      height: 104px;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      white-space: pre;
+      line-height: 1.22;
+      border: 2px solid #556074;
+      border-radius: 16px;
+      background: #282f3b;
+      color: white;
+      font-weight: 700;
+    }
+    section > details {
+      margin: 10px 0;
+    }
+    article > .bar {
+      flex-wrap: wrap;
+    }
+    section {
+      min-width: 0;
+    }
+    summary {
+      cursor: pointer;
+    }
+    .styleControls {
+      gap: 18px;
+      padding: 12px 0;
+    }
+    .styleControls input[type="color"] {
+      min-width: 52px;
+      width: 60px;
+      height: 36px;
+      padding: 3px;
+      cursor: pointer;
+    }
+    .styleControls label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .keyPreview {
+      overflow: hidden;
+    }
+    .alignment {
+      gap: 24px;
+      margin: 0 0 14px;
+    }
+    .alignGroup {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .alignGroup span {
+      margin-right: 8px;
+    }
+    .alignBtn {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 34px;
+      padding: 5px;
+      border: 1px solid #525d70;
+    }
+    .alignBtn svg {
+      width: 21px;
+      height: 21px;
+      fill: currentColor;
+    }
+    .alignBtn[aria-pressed="true"] {
+      background: #205bc5;
+      border-color: #77b1ff;
+      color: white;
+    }
+    .alignBtn:focus-visible {
+      outline: 2px solid #96cdff;
+    }
+    .nameBox {
+      display: grid;
+      gap: 4px;
+    }
+    .nameBox textarea {
+      width: 232px;
+      resize: none;
+      line-height: 1.45;
+    }
+    .nameBox textarea:focus {
+      outline: 2px solid #548bff;
+    }
+  </style>
+  <body>
+    <div id="root"></div>
+    <script src="appearance.js"></script>
+    <script src="editor.js"></script>
+  </body>
+</html>

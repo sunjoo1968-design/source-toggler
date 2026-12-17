@@ -1,3 +1,4 @@
+# SJ-Controller Pro · SunjooAn 2.1.4
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -5,8 +6,19 @@ try {
  if($LASTEXITCODE){throw 'npm ci'}
  $id='com.sunjooan.sj-controller.sdPlugin'
  Copy-Item node_modules/ws/LICENSE "$id/LICENSE-ws.txt"
- ./node_modules/.bin/esbuild streamdeck.cjs --bundle --platform=node --target=node20 --outfile="$id/plugin.js" --external:bufferutil --external:utf-8-validate
+ & "$PSScriptRoot/host-build.ps1"
+ node bundle.cjs
  if($LASTEXITCODE){throw 'bundle'}
+ node ui-test.cjs
+ if($LASTEXITCODE){throw 'editor'}
+ node ui-draft.cjs
+ if($LASTEXITCODE){throw 'editor draft'}
+ node catalog-test.cjs
+ if($LASTEXITCODE){throw 'catalog test'}
+ node regression.cjs
+ if($LASTEXITCODE){throw 'regression'}
+ node verify.cjs
+ if($LASTEXITCODE){throw 'integration'}
  ./node_modules/.bin/streamdeck pack $id -o . --force
  if($LASTEXITCODE){throw 'pack'}
 } finally { Pop-Location }

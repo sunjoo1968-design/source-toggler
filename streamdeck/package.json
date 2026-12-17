@@ -2,7 +2,16 @@
   "dependencies": {
     "@elgato/cli": "^1.10.7",
     "@elgato/streamdeck": "^3.0.8",
+    "atem-connection": "^3.11.1",
     "esbuild": "^0.28.2",
+    "obs-websocket-js": "^5.0.8",
     "ws": "8.23.3"
+  },
+  "name": "sj-controller-pro",
+  "version": "2.1.4",
+  "private": true,
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "prettier": "^3.10.3"
   }
 }
