@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.1.4
+// SJ-Controller Pro · SunjooAn 2.2.0
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
 const { Equipment, audio, ctrl } = require("./control.cjs");
@@ -105,7 +105,7 @@ function app(ws, plugin, register) {
     await eq.setup(p, password);
   };
   const KeyLook = require("./com.sunjooan.sj-controller.sdPlugin/appearance.js");
-  let clipboard;
+  let clipboard, actionClip;
   const logs = [];
   eq.report = (m) => {
     logs.unshift(new Date().toLocaleTimeString() + " · " + m);
@@ -195,6 +195,10 @@ function app(ws, plugin, register) {
       .flatMap((g) => g.list)
       .map((a) => eq.catalog.resolve(a));
     let thumb;
+    if(eq.obs?.ready && eq.catalog.data.time && !eq.catalog.dirty){
+      const issues=eq.catalog.check({steps:list.filter(a=>["scene","visible","mute","media","transition"].includes(a.type))});
+      if(issues.length)return draw(c,k.label||fallback(s),2,"#363943");
+    }
     if (!list.length) return draw(c, fallback(s), 0, "#282f3b");
     let title = s.title || "",
       votes = [],
@@ -210,7 +214,8 @@ function app(ws, plugin, register) {
             votes.push(state.mode === cmd.action.toUpperCase());
             continue;
           }
-          title ||=
+          const bankId=cmd.me || state.banks.find(b=>cmd.group==="all"||cmd.group===b.group)?.me;
+          title ||= eq.catalog.data.banks?.[bankId]?.cameras?.[cmd.camera-1] ||
             (cmd.me ? "ME" + cmd.me : cmd.group) +
             "\nCAM " +
             String(cmd.camera).padStart(2, "0");
@@ -236,7 +241,8 @@ function app(ws, plugin, register) {
         const st = d.atem.state,
           idx = +(a.bank || 1) - 1,
           me = st.video.mixEffects[idx];
-        title ||=
+        title ||= (a.op==="macro" ? st.macro?.macroProperties?.[+a.macro-1]?.name :
+          ["pgm","pvw","aux"].includes(a.op) ? st.inputs?.[a.input]?.longName : "") ||
           "ATEM\n" +
           a.op.toUpperCase() +
           " " +
@@ -246,7 +252,7 @@ function app(ws, plugin, register) {
             (a.op === "pgm" ? me.programInput : me.previewInput) === +a.input,
           );
           preview = me.previewInput === +a.input;
-          red = a.op === "pgm";
+          red ||= a.op === "pgm";
         }
         if (a.op === "macro") {
           const m = st.macro.macroPlayer;
@@ -391,6 +397,23 @@ function app(ws, plugin, register) {
       )
     )
       throw Error("ATEM 연결 필요");
+    // Check the complete button before any parallel command can leave the host.
+    const plan=compile(s,p).flatMap(g=>g.list);
+    const targets=plan.filter(a=>["scene","visible","media","mute","transition"].includes(a.type));
+    if(targets.length){
+      assert(eq.obs?.ready,"OBS 연결 확인");
+      if(!singleQuick||eq.catalog.switching||eq.catalog.refreshRequired||!eq.catalog.data.time)await eq.catalog.prepare();
+      const issues=eq.catalog.check({steps:targets});
+      if(issues.length)throw Error(issues.join(" · "));
+    }
+    for(const a of plan.filter(a=>a.type==="atem")){
+      const d=eq.devices.get(a.device||"1");
+      if(!d?.online)continue;
+      if(a.op==="macro")assert(d.atem.state?.macro?.macroProperties?.[(a.macro||1)-1]?.isUsed,"매크로 없음");
+      if(["pgm","pvw"].includes(a.op)&&d.atem.state?.inputs && Object.keys(d.atem.state.inputs).length)
+        assert(d.atem.state.inputs[a.input??2],"ATEM 입력 없음");
+    }
+    const startedGeneration=eq.catalog.generation;
     const jobKey =
       singleQuick && !s.cancelGroup && (!s.repeat || s.repeat === "latest")
         ? Symbol("quick")
@@ -408,6 +431,7 @@ function app(ws, plugin, register) {
       )
         await eq.catalog.prepare();
       signal.throwIfAborted();
+      if(targets.length && startedGeneration!==eq.catalog.generation)throw Error("장면 모음 변경으로 중단");
       return eq.execute(eq.catalog.resolve(a), signal);
     });
     if (k) {
@@ -447,14 +471,27 @@ function app(ws, plugin, register) {
         keys.set(c, { s });
         poll();
       }
+      if (event === "keyUp") { const k=keys.get(c);if(k)k.down=0;return; }
       if (event === "keyDown") {
-        const s = keys.get(c)?.s || v.settings || {};
+        const keyState=keys.get(c);
+        const s = keyState?.s || v.settings || {};
+        if(keyState && s.steps?.length>1 && s.repeat!=="queue"){
+          const now=Date.now();
+          if(now-(keyState.down||0)<250)return;
+          keyState.down=now;
+        }
         if (s.steps && !s.steps.length) throw Error("설정 필요");
         await press(c, s);
         poll();
       }
       if (event === "sendToPlugin") {
         const handle = async (v) => {
+          if(v.op==="copyActions"){
+            if(!Array.isArray(v.clip?.steps)||!v.clip.steps.length)return {error:"복사할 동작이 없습니다."};
+            actionClip=structuredClone(v.clip);
+            return {actionCopied:true};
+          }
+          if(v.op==="getActions")return actionClip ? {actionClip,append:!!v.append} : {error:"먼저 동작을 복사하세요"};
           if (v.op === "copyLook") {
             clipboard = KeyLook.resolve({ appearance: v.appearance });
             return { copiedLook: true };

@@ -774,6 +774,10 @@ function render() {
       page === t ? "active" : "",
     );
   if (p.obsEnabled && page === "고급 설정") summaryPanel(section);
+  const links=div(section,"row summary");
+  if(p.obsEnabled)el("small",links,st.obs?"● OBS 연결됨":"○ OBS 미연결",st.obs?"":"err");
+  for(const d of p.devices)el("small",links,(d.name||"ATEM")+" · "+(st.devices?.[d.id]?.online?"연결됨":"미연결"),st.devices?.[d.id]?.online?"":"err");
+  if(st.lastQuick)el("small",links,st.lastQuick.name+" · 응답 "+st.lastQuick.elapsed+" ms"+(st.lastQuick.finished?"":" · 종료 신호 미수신"));
   el("h2", section, page);
   if (page === "버튼 설정") {
     const r = div(section);
@@ -853,6 +857,13 @@ function render() {
       stop: "다음 그룹 중단",
     });
     field(advanced, "공유 취소 그룹", s, "cancelGroup");
+    const transfer=div(section);transfer.style.flexWrap="wrap";
+    btn(transfer,"전체 동작 복사",()=>send({op:"copyActions",clip:clone(s)}));
+    btn(transfer,"동작 교체",()=>send({op:"getActions",append:false}));
+    btn(transfer,"아래에 추가",()=>send({op:"getActions",append:true}));
+    const selected=new Set();
+    const partial=btn(transfer,"선택 복사",()=>send({op:"copyActions",clip:{steps:s.steps.filter(x=>selected.has(x))}}));
+    partial.disabled=true;
     s.steps.forEach((a, i) => {
       if (!allowed(a.type) || a.type === "retired") {
         const box = div(section);
@@ -877,6 +888,9 @@ function render() {
         if (j < 0 || j >= s.steps.length) return;
         s.steps.splice(j, 0, s.steps.splice(i, 1)[0]);
       };
+      const pick=el("input",top);
+      pick.type="checkbox";pick.title="복사할 동작 선택";
+      pick.onchange=()=>{if(pick.checked)selected.add(a);else selected.delete(a);partial.disabled=!selected.size;};
       grip.draggable = true;
       grip.ondragstart = (e) => {
         drag = i;
@@ -887,6 +901,7 @@ function render() {
       card.ondrop = (e) => {
         e.preventDefault();
         if (drag >= 0) {
+          e.stopPropagation();
           s.steps.splice(i, 0, s.steps.splice(drag, 1)[0]);
           drag = -1;
           change();
@@ -1095,7 +1110,7 @@ function render() {
     el("p", section, "현재 버튼과 장비 설정을 저장합니다. 암호는 제외합니다.");
     btn(section, "JSON 내보내기", () => {
       const a = el("a", section);
-      a.download = "SJ-Controller-Pro-2.1.4.json";
+      a.download = "SJ-Controller-Pro-2.2.0.json";
       a.href = URL.createObjectURL(
         new Blob([JSON.stringify({ version: 2, p, s }, null, 2)], {
           type: "application/json",
@@ -1139,7 +1154,7 @@ function render() {
     };
   }
   const foot = el("footer", root);
-  el("small", foot, "SunjooAn · v2.1.4");
+  el("small", foot, "SunjooAn · v2.2.0");
   el("span", foot, msg, "grow badge").id = "msg";
 
   btn(foot, "테스트", () => {
@@ -1166,6 +1181,18 @@ setInterval(() => {
     send({ op: "meter", source });
 }, 400);
 function receive(v) {
+  if(v.actionCopied){msg="동작 복사 완료 · 대상 키에서 교체 또는 추가";message();return;}
+  if(v.actionClip){
+    const copied=clone(v.actionClip);
+    if(!copied.steps?.length)return;
+    if(!v.append && s.steps.length && !confirm("현재 키의 동작을 교체할까요?"))return;
+    if(v.append)s.steps.push(...copied.steps);
+    else {
+      s.steps=copied.steps;
+      for(const k of ["failure","repeat","cancelGroup"])if(k in copied)s[k]=copied[k];
+    }
+    change();render();return;
+  }
   if (v.pastedLook) return pasteLook(v.pastedLook);
   if (v.copiedLook) return;
   if (v.update || v.previewSource || v.mediaSource) return applyUpdate(v);
@@ -1721,6 +1748,7 @@ function applyUpdate(v) {
       v.status.logs,
       v.status.obs,
       v.status.connection,
+      v.status.lastQuick,
       v.status.issues,
       v.status.devices,
       v.status.controller?.banks,

@@ -1,6 +1,28 @@
 const { Catalog } = require("./catalog.cjs"),
   { Equipment } = require("./control.cjs"),
   assert = require("node:assert/strict");
+async function delayedMedia(){
+  const unit=new Equipment();unit.obs=new (require("node:events").EventEmitter)();
+  let calls=0;
+  unit.call=async type=>type==="GetCurrentSceneTransitionCursor"?{transitionCursor:++calls===1?0.5:1}:{};
+  await unit.triggerAndWait({transitionName:"Fade"},10);
+  assert.equal(calls,2);assert.ok(unit.lastQuick.elapsed>=130);
+  assert.equal(unit.obs.listenerCount("SceneTransitionEnded"),0);
+  console.log("PASS delayed media transition cursor and timeout cleanup");
+}
+delayedMedia().catch(e=>{console.error(e);process.exitCode=1;});
+async function macroGuard(){
+  const unit=new Equipment();let count=0;unit.p={};
+  const mock={state:{macro:{macroProperties:[{isUsed:true}],macroPlayer:{}}},macroRun:async()=>{count++;}};
+  unit.devices.set("1",{atem:mock,online:true});
+  const fire=()=>unit.atem({op:"macro",macro:1},new AbortController().signal);
+  await Promise.all([fire(),fire(),fire()]);await fire();
+  assert.equal(count,1);
+  unit.devices.get("1").macroLocks.clear();mock.state.macro.macroPlayer={isRunning:true,macroIndex:0};
+  await fire();assert.equal(count,1);
+  console.log("PASS ATEM macro in-flight and running guard");
+}
+macroGuard().catch(e=>{console.error(e);process.exitCode=1;});
 const eq = new Equipment(),
   cat = new Catalog(eq);
 eq.p = {};

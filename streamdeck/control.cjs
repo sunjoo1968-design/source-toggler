@@ -70,10 +70,19 @@ class Equipment {
       });
       const d = { atem, ip: x.ip, online: false };
       this.devices.set(x.id, d);
+      d.retry = () => {
+        if (d.connecting || d.online || this.devices.get(x.id)!==d) return;
+        d.connecting=true;
+        atem.connect(x.ip).catch(() => {
+          if (this.devices.get(x.id)===d && !d.online)
+            setTimeout(d.retry, 3500).unref();
+        }).finally(()=>{ d.connecting=false; });
+      };
+      // The ATEM transport owns reconnects after the socket has opened.
       atem.on("connected", () => (d.online = true));
       atem.on("disconnected", () => (d.online = false));
       atem.on("error", () => (d.online = false));
-      atem.connect(x.ip).catch(() => (d.online = false));
+      d.retry();
     }
     if (this.obs) await this.obs.disconnect().catch(() => {});
     this.obs = null;
@@ -121,7 +130,11 @@ class Equipment {
     const off = () => {
       if (this.obs === ws && ws.ready) this.lastError = "OBS 연결 끊김";
 
-      if (ws === this.obs) this.obs = null;
+      if (ws === this.obs) {
+        this.obs = null;
+        this.catalog.collectionChanged();
+        this.catalog.switching=false;
+      }
     };
     ws.on("ConnectionClosed", off);
     ws.on("ConnectionError", off);
@@ -305,11 +318,13 @@ class Equipment {
     const ended = new Promise((resolve) => {
       done = resolve;
     });
+    let finished=false;
     const onEnd = (e) => {
-      if (e.transitionName === name) done();
+      if (e.transitionName === name) { finished=true;done(); }
     };
     if (canListen) ws.on("SceneTransitionEnded", onEnd);
     try {
+      const start=Date.now();
       await this.call("TriggerStudioModeTransition");
       const timeout = this.quickCut
         ? 85
@@ -320,6 +335,16 @@ class Equipment {
         timer = setTimeout(done, timeout);
         await ended;
       } else await sleep(timeout);
+      // Delayed media activation can outlive the configured transition.
+      if (canListen && !finished && !this.quickCut && this.obs===ws) {
+        const until=Date.now()+1800;
+        while(!finished && this.obs===ws && Date.now()<until){
+          const result=await this.call("GetCurrentSceneTransitionCursor").catch(()=>null);
+          if(!result || !(result.transitionCursor>0 && result.transitionCursor<1))break;
+          await Promise.race([ended,sleep(25)]);
+        }
+      }
+      this.lastQuick={name,elapsed:Date.now()-start,expected:ms,finished};
     } finally {
       clearTimeout(timer);
       if (canListen) ws.off("SceneTransitionEnded", onEnd);
@@ -465,7 +490,17 @@ class Equipment {
       pvw: () => at.changePreviewInput(i, b),
       macro: () => {
         assert(at.state.macro.macroProperties[idx]?.isUsed, "매크로 없음");
-        return at.macroRun(idx);
+        d.macroLocks ??= new Map();
+        const previous=d.macroLocks.get(idx);
+        const player=at.state.macro.macroPlayer;
+        if(previous?.pending)return previous.pending;
+        if(previous && Date.now()-previous.time<300)return;
+        if(player?.isRunning && player.macroIndex===idx)return;
+        const ticket={time:Date.now()};
+        d.macroLocks.set(idx,ticket);
+        ticket.pending=Promise.resolve().then(()=>at.macroRun(idx))
+          .finally(()=>{ ticket.pending=null;ticket.time=Date.now(); });
+        return ticket.pending;
       },
       stop: () => at.macroStop(),
       cut: () => at.cut(b),
@@ -670,6 +705,7 @@ class Equipment {
   }
   async lists(force = false) {
     const r = {
+      lastQuick:this.lastQuick,
       obs: !!this.obs?.ready,
       devices: {},
       audio:

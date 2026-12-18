@@ -61,5 +61,19 @@ click("기본값 복원");if(s.appearance||s.steps[0].macro!==6)throw Error("res
 if(!KeyLook.format("CAM 02",KeyLook.resolve(s)).native)throw Error("native")
 console.log("PASS style preview, copy, independent macro, save, restore and reset")
 console.log("PASS editor, device filtering, recover, mic, all actions")
+p.obsEnabled=true;p.devices=[{id:"1",name:"ATEM 1"}]
+s={title:"A",steps:[fresh("wait"),fresh("scene"),fresh("media")]};render()
+let capture;send=v=>capture=clone(v)
+click("전체 동작 복사")
+if(capture.clip.steps.length!==3)throw Error("whole copy")
+const pick=document.querySelector('input[title="복사할 동작 선택"]')
+pick.click();click("선택 복사")
+if(capture.clip.steps.length!==1)throw Error("partial copy")
+s={title:"B",steps:[fresh("scene")]};receive({actionClip:capture.clip,append:true})
+if(s.title!=="B"||s.steps[1].type!=="wait")throw Error("append")
+const grip=document.querySelector(".grip");grip.ondragstart({dataTransfer:{setData(){}}})
+document.querySelectorAll("article")[1].ondrop({preventDefault(){},stopPropagation(){}})
+if(s.steps[0].type!=="wait")throw Error("reorder")
+console.log("PASS action copy, selection, cross-key append, drag reorder")
 `,
 );

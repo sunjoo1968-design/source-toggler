@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.1.4
+// SJ-Controller Pro · SunjooAn 2.2.0
 const fs = require("node:fs"),
   path = require("node:path");
 const cacheRoot =
@@ -438,10 +438,11 @@ class Catalog {
         if (
           !ref ||
           ref.slot !== n ||
-          ref.collection === d.collection ||
+          (ref.collection === d.collection && bank?.sources?.[n-1]?.id === ref.id && !!ref.id) ||
           !d.collection
         )
           continue;
+        if(!bank && ref.collection===d.collection)continue;
         const items = bank?.sources || [],
           hit = match(items, ref);
         const slots = (bank?.cameras || []).flatMap((v, i) =>

@@ -23996,8 +23996,9 @@ var require_catalog = __commonJS({
           b.mes = { ...a.mes };
           for (const [m, n] of Object.entries(b.mes)) {
             const ref = a.cameraRefs[m], bank = d.banks?.[m];
-            if (!ref || ref.slot !== n || ref.collection === d.collection || !d.collection)
+            if (!ref || ref.slot !== n || ref.collection === d.collection && bank?.sources?.[n - 1]?.id === ref.id && !!ref.id || !d.collection)
               continue;
+            if (!bank && ref.collection === d.collection) continue;
             const items = bank?.sources || [], hit = match(items, ref);
             const slots = (bank?.cameras || []).flatMap(
               (v, i) => v && v === ref.alias ? [i] : []
@@ -24198,10 +24199,20 @@ var require_control = __commonJS({
           });
           const d = { atem, ip: x.ip, online: false };
           this.devices.set(x.id, d);
+          d.retry = () => {
+            if (d.connecting || d.online || this.devices.get(x.id) !== d) return;
+            d.connecting = true;
+            atem.connect(x.ip).catch(() => {
+              if (this.devices.get(x.id) === d && !d.online)
+                setTimeout(d.retry, 3500).unref();
+            }).finally(() => {
+              d.connecting = false;
+            });
+          };
           atem.on("connected", () => d.online = true);
           atem.on("disconnected", () => d.online = false);
           atem.on("error", () => d.online = false);
-          atem.connect(x.ip).catch(() => d.online = false);
+          d.retry();
         }
         if (this.obs) await this.obs.disconnect().catch(() => {
         });
@@ -24248,7 +24259,11 @@ var require_control = __commonJS({
         });
         const off = () => {
           if (this.obs === ws && ws.ready) this.lastError = "OBS \uC5F0\uACB0 \uB04A\uAE40";
-          if (ws === this.obs) this.obs = null;
+          if (ws === this.obs) {
+            this.obs = null;
+            this.catalog.collectionChanged();
+            this.catalog.switching = false;
+          }
         };
         ws.on("ConnectionClosed", off);
         ws.on("ConnectionError", off);
@@ -24394,17 +24409,31 @@ var require_control = __commonJS({
         const ended = new Promise((resolve) => {
           done = resolve;
         });
+        let finished = false;
         const onEnd = (e) => {
-          if (e.transitionName === name) done();
+          if (e.transitionName === name) {
+            finished = true;
+            done();
+          }
         };
         if (canListen) ws.on("SceneTransitionEnded", onEnd);
         try {
+          const start = Date.now();
           await this.call("TriggerStudioModeTransition");
           const timeout = this.quickCut ? 85 : current.transitionFixed && !ms ? 3e3 : Math.max(0, ms || 0) + 120;
           if (canListen) {
             timer = setTimeout(done, timeout);
             await ended;
           } else await sleep(timeout);
+          if (canListen && !finished && !this.quickCut && this.obs === ws) {
+            const until = Date.now() + 1800;
+            while (!finished && this.obs === ws && Date.now() < until) {
+              const result = await this.call("GetCurrentSceneTransitionCursor").catch(() => null);
+              if (!result || !(result.transitionCursor > 0 && result.transitionCursor < 1)) break;
+              await Promise.race([ended, sleep(25)]);
+            }
+          }
+          this.lastQuick = { name, elapsed: Date.now() - start, expected: ms, finished };
         } finally {
           clearTimeout(timer);
           if (canListen) ws.off("SceneTransitionEnded", onEnd);
@@ -24518,7 +24547,19 @@ var require_control = __commonJS({
           pvw: () => at.changePreviewInput(i, b),
           macro: () => {
             assert2(at.state.macro.macroProperties[idx]?.isUsed, "\uB9E4\uD06C\uB85C \uC5C6\uC74C");
-            return at.macroRun(idx);
+            d.macroLocks ??= /* @__PURE__ */ new Map();
+            const previous = d.macroLocks.get(idx);
+            const player = at.state.macro.macroPlayer;
+            if (previous?.pending) return previous.pending;
+            if (previous && Date.now() - previous.time < 300) return;
+            if (player?.isRunning && player.macroIndex === idx) return;
+            const ticket = { time: Date.now() };
+            d.macroLocks.set(idx, ticket);
+            ticket.pending = Promise.resolve().then(() => at.macroRun(idx)).finally(() => {
+              ticket.pending = null;
+              ticket.time = Date.now();
+            });
+            return ticket.pending;
           },
           stop: () => at.macroStop(),
           cut: () => at.cut(b),
@@ -24699,6 +24740,7 @@ var require_control = __commonJS({
       }
       async lists(force = false) {
         const r = {
+          lastQuick: this.lastQuick,
           obs: !!this.obs?.ready,
           devices: {},
           audio: this.p?.obsEnabled === false ? null : await audio2({ op: "list" }).catch(() => null),
@@ -25023,7 +25065,7 @@ function app(ws, plugin, register) {
     await eq.setup(p, password);
   };
   const KeyLook = require_appearance();
-  let clipboard;
+  let clipboard, actionClip;
   const logs = [];
   eq.report = (m) => {
     logs.unshift((/* @__PURE__ */ new Date()).toLocaleTimeString() + " \xB7 " + m);
@@ -25069,6 +25111,10 @@ function app(ws, plugin, register) {
     const s = k.s;
     const list = compile(s, p).flatMap((g) => g.list).map((a) => eq.catalog.resolve(a));
     let thumb;
+    if (eq.obs?.ready && eq.catalog.data.time && !eq.catalog.dirty) {
+      const issues = eq.catalog.check({ steps: list.filter((a) => ["scene", "visible", "mute", "media", "transition"].includes(a.type)) });
+      if (issues.length) return draw(c, k.label || fallback(s), 2, "#363943");
+    }
     if (!list.length) return draw(c, fallback(s), 0, "#282f3b");
     let title = s.title || "", votes = [], preview = false, red = false, live = false;
     for (const a of list) {
@@ -25080,7 +25126,8 @@ function app(ws, plugin, register) {
             votes.push(state.mode === cmd.action.toUpperCase());
             continue;
           }
-          title ||= (cmd.me ? "ME" + cmd.me : cmd.group) + "\nCAM " + String(cmd.camera).padStart(2, "0");
+          const bankId = cmd.me || state.banks.find((b) => cmd.group === "all" || cmd.group === b.group)?.me;
+          title ||= eq.catalog.data.banks?.[bankId]?.cameras?.[cmd.camera - 1] || (cmd.me ? "ME" + cmd.me : cmd.group) + "\nCAM " + String(cmd.camera).padStart(2, "0");
           const banks = state.banks.filter(
             (b) => cmd.me ? b.me === cmd.me : cmd.group === "all" || cmd.group === b.group
           );
@@ -25098,13 +25145,13 @@ function app(ws, plugin, register) {
         if (!d?.online && p.offline === "skip") continue;
         assert(d?.online, "ATEM");
         const st = d.atem.state, idx = +(a.bank || 1) - 1, me = st.video.mixEffects[idx];
-        title ||= "ATEM\n" + a.op.toUpperCase() + " " + (a.op === "macro" ? a.macro : a.input || "");
+        title ||= (a.op === "macro" ? st.macro?.macroProperties?.[+a.macro - 1]?.name : ["pgm", "pvw", "aux"].includes(a.op) ? st.inputs?.[a.input]?.longName : "") || "ATEM\n" + a.op.toUpperCase() + " " + (a.op === "macro" ? a.macro : a.input || "");
         if (["pgm", "pvw"].includes(a.op)) {
           votes.push(
             (a.op === "pgm" ? me.programInput : me.previewInput) === +a.input
           );
           preview = me.previewInput === +a.input;
-          red = a.op === "pgm";
+          red ||= a.op === "pgm";
         }
         if (a.op === "macro") {
           const m = st.macro.macroPlayer;
@@ -25212,11 +25259,28 @@ function app(ws, plugin, register) {
       )
     ))
       throw Error("ATEM \uC5F0\uACB0 \uD544\uC694");
+    const plan = compile(s, p).flatMap((g) => g.list);
+    const targets = plan.filter((a) => ["scene", "visible", "media", "mute", "transition"].includes(a.type));
+    if (targets.length) {
+      assert(eq.obs?.ready, "OBS \uC5F0\uACB0 \uD655\uC778");
+      if (!singleQuick || eq.catalog.switching || eq.catalog.refreshRequired || !eq.catalog.data.time) await eq.catalog.prepare();
+      const issues = eq.catalog.check({ steps: targets });
+      if (issues.length) throw Error(issues.join(" \xB7 "));
+    }
+    for (const a of plan.filter((a2) => a2.type === "atem")) {
+      const d = eq.devices.get(a.device || "1");
+      if (!d?.online) continue;
+      if (a.op === "macro") assert(d.atem.state?.macro?.macroProperties?.[(a.macro || 1) - 1]?.isUsed, "\uB9E4\uD06C\uB85C \uC5C6\uC74C");
+      if (["pgm", "pvw"].includes(a.op) && d.atem.state?.inputs && Object.keys(d.atem.state.inputs).length)
+        assert(d.atem.state.inputs[a.input ?? 2], "ATEM \uC785\uB825 \uC5C6\uC74C");
+    }
+    const startedGeneration = eq.catalog.generation;
     const jobKey = singleQuick && !s.cancelGroup && (!s.repeat || s.repeat === "latest") ? /* @__PURE__ */ Symbol("quick") : key;
     const task = runner.start(jobKey, s, p, async (a, signal) => {
       if (a.type !== "atem" && eq.obs?.ready && (a.type !== "transition" || eq.catalog.switching || eq.catalog.refreshRequired || !eq.catalog.data.time || a.name && !eq.catalog.data.transitions?.some((t) => t.name === a.name)))
         await eq.catalog.prepare();
       signal.throwIfAborted();
+      if (targets.length && startedGeneration !== eq.catalog.generation) throw Error("\uC7A5\uBA74 \uBAA8\uC74C \uBCC0\uACBD\uC73C\uB85C \uC911\uB2E8");
       return eq.execute(eq.catalog.resolve(a), signal);
     });
     if (k) {
@@ -25255,14 +25319,31 @@ function app(ws, plugin, register) {
         keys.set(c, { s });
         poll();
       }
+      if (event === "keyUp") {
+        const k = keys.get(c);
+        if (k) k.down = 0;
+        return;
+      }
       if (event === "keyDown") {
-        const s = keys.get(c)?.s || v.settings || {};
+        const keyState = keys.get(c);
+        const s = keyState?.s || v.settings || {};
+        if (keyState && s.steps?.length > 1 && s.repeat !== "queue") {
+          const now = Date.now();
+          if (now - (keyState.down || 0) < 250) return;
+          keyState.down = now;
+        }
         if (s.steps && !s.steps.length) throw Error("\uC124\uC815 \uD544\uC694");
         await press(c, s);
         poll();
       }
       if (event === "sendToPlugin") {
         const handle = async (v2) => {
+          if (v2.op === "copyActions") {
+            if (!Array.isArray(v2.clip?.steps) || !v2.clip.steps.length) return { error: "\uBCF5\uC0AC\uD560 \uB3D9\uC791\uC774 \uC5C6\uC2B5\uB2C8\uB2E4." };
+            actionClip = structuredClone(v2.clip);
+            return { actionCopied: true };
+          }
+          if (v2.op === "getActions") return actionClip ? { actionClip, append: !!v2.append } : { error: "\uBA3C\uC800 \uB3D9\uC791\uC744 \uBCF5\uC0AC\uD558\uC138\uC694" };
           if (v2.op === "copyLook") {
             clipboard = KeyLook.resolve({ appearance: v2.appearance });
             return { copiedLook: true };
