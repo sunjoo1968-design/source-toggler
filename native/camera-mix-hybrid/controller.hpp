@@ -114,7 +114,7 @@ void mirror(I a, I b) {
 struct Ref {
     OBSSceneItem item;
     float angle = 0;
-    float sx = 1, sy = 1;
+    float sx = 1, sy = 1, widthScale = 1, heightScale = 1;
 };
 void scan(V v, QString id, vector<Ref> &a, Ref path = {}, int depth = 0) {
     if (!v || depth > 16 || a.size() > 32)
@@ -124,6 +124,8 @@ void scan(V v, QString id, vector<Ref> &a, Ref path = {}, int depth = 0) {
         r.item = i;
         Transform t(i);
         r.angle += t.info.rot * (r.sx * r.sy);
+        r.widthScale *= std::abs(t.info.scale.x);
+        r.heightScale *= std::abs(t.info.scale.y);
         r.sx *= t.info.scale.x < 0 ? -1 : 1;
         r.sy *= t.info.scale.y < 0 ? -1 : 1;
         if (uid(src(i)) == id)
@@ -149,7 +151,7 @@ struct Cam {
 struct Bank {
     QString label, out, manager, wrap, outputId, managerId, wrapperId, baseId;
     int start = 1, groupNo = 1;
-    bool sync = true, keep = true;
+    bool sync = true, keep = true, inheritSize = false;
     vector<Cam> cams;
     Bank(int n = 1)
         : label("ME" + QString::number(n)), out(label + (n == 1 ? " PGM Output" : " SUB Output")),
@@ -168,7 +170,7 @@ struct Bank {
                 {"baseId", baseId},
                 {"start", start},
                 {"groupNo", groupNo},
-                {"sync", sync},
+                {"sync", sync}, {"inheritSize", inheritSize},
                 {"keep", keep},
                 {"cams", a}};
     }
@@ -185,6 +187,7 @@ struct Bank {
         b.start = j["start"].toInt(1);
         b.groupNo = qBound(0, j["groupNo"].toInt(1), 4);
         b.sync = j["sync"].toBool(true);
+        b.inheritSize = j["inheritSize"].toBool(false);
         b.keep = j["keep"].toBool(true);
         for (auto v : j["cams"].toArray()) {
             auto x = v.toObject();
@@ -368,7 +371,7 @@ struct Changes {
         return item;
     }
 };
-void syncCam(const Cam &c, Slot &slot) {
+void syncCam(const Cam &c, Slot &slot, bool inheritSize=false) {
     if (!slot.primary || c.ref.isEmpty() || !obs_sceneitem_get_scene(slot.primary))
         return;
     auto refs = c.refs();
@@ -380,6 +383,14 @@ void syncCam(const Cam &c, Slot &slot) {
     to.info.rot = r.angle;
     to.info.scale.x = std::abs(to.info.scale.x) * r.sx;
     to.info.scale.y = std::abs(to.info.scale.y) * r.sy;
+    if(inheritSize) {
+        to.info.scale.x = r.widthScale * r.sx;
+        to.info.scale.y = r.heightScale * r.sy;
+        to.info.bounds_type = from.info.bounds_type;
+        to.info.bounds = from.info.bounds;
+        to.info.bounds_alignment = from.info.bounds_alignment;
+        to.info.crop_to_bounds = from.info.crop_to_bounds;
+    }
     to.crop = from.crop;
     if (memcmp(&old.info, &to.info, sizeof to.info) || memcmp(&old.crop, &to.crop, sizeof to.crop))
         to.set(slot.primary);
@@ -770,7 +781,7 @@ struct Controller : QWidget {
                             obs_sceneitem_set_visible(i, false);
                     if (b.sync)
                         for (int k = 0; k < int(b.cams.size()); ++k)
-                            syncCam(b.cams[k], e.inputs[k]);
+                            syncCam(b.cams[k], e.inputs[k], b.inheritSize);
                 } else {
                     OBSDataAutoRelease configData = obs_source_get_settings(e.base);
                     OBSDataArrayAutoRelease a = obs_data_array_create();
@@ -1009,14 +1020,18 @@ struct Controller : QWidget {
                 }
                 wait |= e.busy > os_gettime_ns();
             }
-        waiting.removeIf([mask](auto r) { return r.mask & mask; });
+        // Keep unaffected MEs queued when a newer request only supersedes part of a group.
+        for(auto &r:waiting) r.mask &= ~mask;
+        waiting.removeIf([](auto r) { return !r.mask; });
         if (wait) {
             waiting.append({mask, k});
             return true;
         }
+        const auto transitionMs=ms;
+        const bool useMix=mixing;
         for (int i = 0; i < int(engines.size()); ++i)
             if (mask & (1 << i))
-                engines[i].select(k, ms, mixing);
+                engines[i].select(k, transitionMs, useMix);
         paintBanks();
         return true;
     }
@@ -1201,7 +1216,7 @@ struct Controller : QWidget {
                 auto &s = e.inputs[k];
                 mirror(s.group, s.copy);
                 if (slow && banks[n].sync)
-                    syncCam(banks[n].cams[k], s);
+                    syncCam(banks[n].cams[k], s, banks[n].inheritSize);
             }
         }
     }
@@ -1436,7 +1451,8 @@ struct Rows : QTableWidget {
     void dropEvent(QDropEvent *e) override {
         if (e->source() == this) {
             int dest = rowAt(int(e->position().y()));
-            if (dest >= 0 && currentRow() >= 0)
+            if (dest < 0 && e->position().y() >= 0) dest=rowCount()-1;
+            if (dest >= 0 && currentRow() >= 0 && dest!=currentRow())
                 moveRow(currentRow(), dest);
             e->acceptProposedAction();
         }
@@ -1496,7 +1512,10 @@ void Controller::settings() {
          keysBox = new QCheckBox("ME별 단축키");
     keysBox->setChecked(independent);
     auto options = line(l);
+    auto sizeSync=new QCheckBox("원본 크기");
+    sizeSync->setToolTip("회전·반전·자르기와 함께 기준 장면의 크기를 동기화합니다.");
     options->addWidget(sync);
+    options->addWidget(sizeSync);
     options->addWidget(keep);
     options->addWidget(keysBox);
     auto opts = line(l);
@@ -1546,6 +1565,8 @@ void Controller::settings() {
         fill->setEnabled(n > 0);
         groupBox->setCurrentIndex(b.groupNo);
         sync->setChecked(b.sync);
+        sizeSync->setChecked(b.inheritSize);
+        sizeSync->setEnabled(n>0 && b.sync);
         keep->setChecked(b.keep);
         sync->setEnabled(n > 0);
         keep->setEnabled(n > 0);
@@ -1605,13 +1626,17 @@ void Controller::settings() {
                 auto refs = v.refs();
                 bool valid = v.occurrence >= 0 && v.occurrence < int(refs.size());
                 rot->setText(valid ? QString::number(refs[v.occurrence].angle) + "°" : "—");
-                bool good = lookup(v.id) && (v.ref.isEmpty() || valid);
+                const auto &cams=draft[n].cams;
+                bool duplicate=std::count_if(cams.begin(),cams.end(),[&](const Cam &x){return x.id==v.id;})>1;
+                bool good = allowed(lookup(v.id),n==0) && !duplicate && (!draft[n].sync || v.ref.isEmpty() || valid);
+                state->setToolTip(good?"입력 정상":v.id.isEmpty()?"입력 미지정":duplicate?"중복 입력":"소스 또는 기준 장면 확인");
                 state->setText(good ? "✔" : "⚠");
                 state->setStyleSheet(good ? "color:#29ce92" : "color:orange");
             };
             detail();
             auto alias = new QLineEdit(c.alias);
-            alias->setPlaceholderText("자동");
+            alias->setPlaceholderText("카메라 별칭");
+            alias->setMaxLength(64);
             table->setCellWidget(i, 4, alias);
             connect(alias, &QLineEdit::textEdited, &dlg, [&, i](QString t) { draft[n].cams[i].alias = t; });
             connect(ref, &QComboBox::currentIndexChanged, &dlg, [&, ref, i, detail] {
@@ -1660,7 +1685,9 @@ void Controller::settings() {
         if (!refreshing)
             draft[n].groupNo = g;
     });
+    connect(sizeSync,&QCheckBox::toggled,&dlg,[&](bool v){if(!refreshing) draft[n].inheritSize=v;});
     connect(sync, &QCheckBox::toggled, &dlg, [&](bool v) {
+        sizeSync->setEnabled(n>0 && v);
         if (!refreshing)
             draft[n].sync = v;
     });
@@ -1691,6 +1718,7 @@ void Controller::settings() {
         b.start = draft[n].start;
         b.groupNo = draft[n].groupNo;
         b.sync = draft[n].sync;
+        b.inheritSize = draft[n].inheritSize;
         b.keep = draft[n].keep;
         for (auto &c : b.cams)
             c.group.clear();
@@ -1793,6 +1821,27 @@ void Controller::settings() {
         redraw();
     });
     auto commit = [&] {
+        infer(draft);
+        QStringList issues;
+        for(int bank=0;bank<int(draft.size());++bank){
+            const auto &b=draft[bank];
+            QSet<QString> used;
+            for(int idx=0;idx<int(b.cams.size());++idx){
+                const auto &c=b.cams[idx];
+                auto input=lookup(c.id);
+                QString why;
+                if(!allowed(input,bank==0) || obs_source_removed(input)) why="입력 누락 또는 사용할 수 없는 소스";
+                else if(used.contains(c.id)) why="중복 입력";
+                else if(bank && b.sync && !c.ref.isEmpty() && (c.occurrence<0 || c.occurrence>=int(c.refs().size()))) why="기준 장면 확인";
+                used.insert(c.id);
+                if(!why.isEmpty())issues<<QString("ME%1 CAM %2 · %3").arg(bank+1).arg(idx+1).arg(why);
+            }
+        }
+        if(!issues.empty()){
+            message->setText(issues.first());
+            QMessageBox::warning(&dlg,"적용 전 입력 확인",issues.join("\n"));
+            return false;
+        }
         bool old = independent;
         auto before = snapshot();
         independent = keysBox->isChecked();

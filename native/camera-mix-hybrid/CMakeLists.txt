@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 project(camera-mix-hybrid LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-set(HYBRID_VERSION "1.2.0")
+set(HYBRID_VERSION "1.3.0")
 set(OBS_SOURCE_DIR "" CACHE PATH "OBS source SDK")
 set(OBS_IMPORT_DIR "" CACHE PATH "OBS import libraries")
 file(STRINGS "${OBS_SOURCE_DIR}/libobs/obs-config.h" SJ_OBS_VERSION REGEX "^#define LIBOBS_API_MAJOR_VER +33$")
