@@ -1,3 +1,37 @@
+## SJ-Controller v1.2.0
+
+### 주요 변경
+SJ-Multiview와 ME별 카메라 순서와 별칭을 동기화합니다. 클릭 전환은 기본 잠금이며 해제하면 ME 연동 그룹에 함께 적용됩니다.
+
+### 설치 및 사용 시 주의사항
+Windows x64 · OBS 33 전용입니다. 장면 모음과 설정을 백업하고 OBS를 종료한 후 ZIP의 설치 안내를 따르세요.
+
+카메라 선택과 실제 프로그램·프리뷰를 구분합니다. 외부 브리지 연결 시 상태 차이도 확인할 수 있습니다. Stream Deck용 Pro는 별도 릴리스입니다.
+
+SunjooAn · v1.2.0
+
+## SJ-Controller v1.1.0
+
+기본 독, 그룹 전환, 복구, 단축키와 Stream Deck·WebSocket 제어를 지원합니다.
+
+## SJ-Controller Pro v2.1.4
+
+### 주요 변경
+빠른 전환에서 효과 변경과 복원 응답을 5ms부터 확인해 미디어가 있는 프리뷰의 첫 입력과 연속 전환 지연을 줄였습니다.
+
+### 설치 및 사용 시 주의사항
+Windows용 Stream Deck 6.9 이상에서 프로필을 백업하고 .streamDeckPlugin 파일을 여세요. 기존 액션 ID를 유지합니다. 오디오 라우터와 DSK는 별도 설치하세요.
+
+SunjooAn · v2.1.4
+
+## SJ-Controller Pro v2.1.3
+
+전환 종료 신호를 기준으로 다음 동작을 처리하며 전환 중에는 마지막 요청 한 건을 대기시킵니다.
+
+## SJ-Controller Pro v2.0.0
+
+Stream Deck 전용 Pro 개발판에서 OBS·ATEM 복합 액션과 대기 단계를 구성할 수 있습니다.
+
 # 변경 기록
 
 제작자: **SunjooAn**
