@@ -285,3 +285,29 @@ delayedTransitionState().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });
+
+async function directRegression() {
+  const {Equipment}=require("./control.cjs");
+  const dev=new Equipment(), ws=new (require("events").EventEmitter)();
+  dev.obs=ws;ws.ready=true;
+  let sent=0;
+  const a={type:"transition",name:"Fade",quickMode:"direct"},signal=new AbortController().signal;
+  const rows=dev.catalog.data.quickBindings=[{key:"OBSBasic.QuickTransition.2",name:"Fade",ms:300}];
+  ws.call=async(type,data)=>{
+    if(type==="GetStudioModeEnabled")return {studioModeEnabled:true};
+    assert.equal(type,"TriggerHotkeyByName");
+    assert.equal(data.hotkeyName,rows[0].key);sent++;
+    ws.emit("SceneTransitionEnded",{transitionName:"Fade"});
+  };
+  for(let i=0;i<1000;i++)await dev.quick(a,signal);
+  assert.equal(sent,1000);
+  assert.equal(ws.listenerCount("SceneTransitionEnded"),0);
+  rows.push({...rows[0],key:"OBSBasic.QuickTransition.5",ms:500});
+  await assert.rejects(async()=>dev.quick(a,signal),/중복/);
+  await dev.quick({...a,ms:300},signal);
+  dev.catalog.collectionChanged("B");
+  await assert.rejects(async()=>dev.quick(a,signal),/연결 확인/);
+  assert.equal(sent,1001);
+  console.log("PASS direct quick 1000, duration, ambiguity, generation, listener cleanup");
+}
+directRegression().catch(e=>{console.error(e);process.exitCode=1});

@@ -506,7 +506,11 @@ function controls(par, a) {
       field(row, "전환 효과", a, "name", effects);
       field(row, "시간 (0=기본 ms)", a, "ms", "number").disabled =
         !!st.transitions?.find((t) => t.name === a.name)?.fixed;
-      check(row, "이전 설정 복원", a, "restore");
+      field(row,"실행 방식",a,"quickMode",{auto:"OBS 직접 우선",direct:"OBS 직접만",legacy:"기존 방식"},true);
+      const bindings=(st.quickBindings||[]).filter(q=>q.name===a.name);
+      el("small",row,bindings.length?"OBS 빠른 전환 · "+bindings.map(q=>q.ms+" ms").join(" / "):"직접 연결 없음 · 동기화 확인");
+      if(a.quickMode!=="direct")check(row, "이전 설정 복원", a, "restore");
+
       break;
     case "mic": {
       const name = src([
@@ -777,7 +781,7 @@ function render() {
   const links=div(section,"row summary");
   if(p.obsEnabled)el("small",links,st.obs?"● OBS 연결됨":"○ OBS 미연결",st.obs?"":"err");
   for(const d of p.devices)el("small",links,(d.name||"ATEM")+" · "+(st.devices?.[d.id]?.online?"연결됨":"미연결"),st.devices?.[d.id]?.online?"":"err");
-  if(st.lastQuick)el("small",links,st.lastQuick.name+" · 응답 "+st.lastQuick.elapsed+" ms"+(st.lastQuick.finished?"":" · 종료 신호 미수신"));
+  if(st.lastQuick)el("small",links,(st.lastQuick.mode||"기존 방식")+" · "+st.lastQuick.name+" · 응답 "+st.lastQuick.elapsed+" ms"+(st.lastQuick.error?" · "+st.lastQuick.error:st.lastQuick.finished?" · 완료 "+(st.lastQuick.total??st.lastQuick.elapsed)+" ms":" · 종료 신호 미수신"));
   el("h2", section, page);
   if (page === "버튼 설정") {
     const r = div(section);
@@ -1110,7 +1114,7 @@ function render() {
     el("p", section, "현재 버튼과 장비 설정을 저장합니다. 암호는 제외합니다.");
     btn(section, "JSON 내보내기", () => {
       const a = el("a", section);
-      a.download = "SJ-Controller-Pro-2.2.0.json";
+      a.download = "SJ-Controller-Pro-2.2.1.json";
       a.href = URL.createObjectURL(
         new Blob([JSON.stringify({ version: 2, p, s }, null, 2)], {
           type: "application/json",
@@ -1154,7 +1158,7 @@ function render() {
     };
   }
   const foot = el("footer", root);
-  el("small", foot, "SunjooAn · v2.2.0");
+  el("small", foot, "SunjooAn · v2.2.1");
   el("span", foot, msg, "grow badge").id = "msg";
 
   btn(foot, "테스트", () => {

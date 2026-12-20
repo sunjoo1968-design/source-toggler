@@ -23619,6 +23619,46 @@ var require_catalog = __commonJS({
       "SunjooAn",
       "SJControllerPro"
     );
+    async function quickBindings(collection, keys, transitions) {
+      if (!collection || !keys?.length) return [];
+      const registered = new Set(keys.filter((k) => /^OBSBasic\.QuickTransition\.\d+$/.test(k)));
+      if (!registered.size) return [];
+      const dir = process.env.SJ_OBS_SCENES || path.join(process.env.APPDATA || "", "obs-studio", "basic", "scenes");
+      try {
+        const cfg = await fs.promises.readFile(path.resolve(dir, "../../user.ini"), "utf8").catch(() => "");
+        const active = cfg.match(/^SceneCollectionFile=(.+)$/m)?.[1]?.trim();
+        const prefer = [active?.replace(/\.json$/i, "") + ".json", collection + ".json", collection.replaceAll(" ", "_") + ".json"];
+        const files = (await fs.promises.readdir(dir, { withFileTypes: true })).filter((f) => f.isFile() && f.name.endsWith(".json"));
+        const rank = (f) => prefer.includes(f.name) ? prefer.indexOf(f.name) : 10;
+        files.sort((a, b) => rank(a) - rank(b));
+        let saved;
+        for (const f of files) {
+          const file = path.join(dir, f.name);
+          try {
+            if ((await fs.promises.stat(file)).size > 32 * 1024 * 1024) continue;
+            const obj = JSON.parse((await fs.promises.readFile(file, "utf8")).replace(/^\uFEFF/, ""));
+            if (obj.name === collection) {
+              saved = obj;
+              break;
+            }
+          } catch {
+          }
+        }
+        if (!saved) return [];
+        const rows = saved.quick_transitions;
+        if (saved.name !== collection || !Array.isArray(rows) || registered.size !== rows.length) return [];
+        const result = [];
+        for (const q of rows) {
+          const key = "OBSBasic.QuickTransition." + q.id;
+          if (!Number.isSafeInteger(q.id) || !registered.delete(key)) return [];
+          if (q.fade_to_black || !transitions.some((t) => t.name === q.name)) continue;
+          result.push({ key, name: q.name, ms: q.duration });
+        }
+        return result;
+      } catch {
+        return [];
+      }
+    }
     async function pool(list, fn) {
       let next = 0;
       await Promise.all(
@@ -23738,7 +23778,7 @@ var require_catalog = __commonJS({
         this.invalidate();
         try {
           const data = JSON.parse(fs.readFileSync(file, "utf8"));
-          if (data.format === 2) this.data = data;
+          if (data.format === 2) this.data = { ...data, quickBindings: [] };
         } catch {
         }
       }
@@ -23749,6 +23789,7 @@ var require_catalog = __commonJS({
       generation = 0;
       collectionChanged(name) {
         this.generation++;
+        this.data.quickBindings = [];
         this.expected = name;
         this.refreshRequired = true;
         this.last = 0;
@@ -23775,7 +23816,7 @@ var require_catalog = __commonJS({
         }
         if (!force && !this.dirty && Date.now() - this.last < 3e4) return;
         if (!force && !this.refreshRequired && Date.now() - this.last < 450) return;
-        this.pending = this.collect().catch((e) => {
+        this.pending = this.collect(force).catch((e) => {
           this.errors = ["\uBAA9\uB85D \uD655\uC778 \xB7 " + e.message];
           this.dirty = true;
         }).finally(() => {
@@ -23783,7 +23824,7 @@ var require_catalog = __commonJS({
         });
         await this.pending;
       }
-      async collect() {
+      async collect(force = false) {
         const eq = this.eq, ws = eq.obs, epoch = this.epoch, generation = this.generation;
         const errors = [];
         this.last = Date.now();
@@ -23835,6 +23876,16 @@ var require_catalog = __commonJS({
           }))
         };
         d.scenes = d.sceneRows.map((x) => x.name);
+        if (generation !== this.generation || ws !== eq.obs || this.switching) return;
+        const bindingKey = JSON.stringify([generation, d.collection, hk?.hotkeys, d.transitions]);
+        if (force || this.refreshRequired || this.bindingKey !== bindingKey || !this.bindingRows?.length && Date.now() - (this.bindingAt || 0) > 5e3) {
+          const rows = await quickBindings(d.collection, hk?.hotkeys, d.transitions);
+          if (generation !== this.generation || ws !== eq.obs || this.switching) return;
+          this.bindingAt = Date.now();
+          this.bindingRows = rows;
+          this.bindingKey = bindingKey;
+        }
+        d.quickBindings = this.bindingRows;
         d.effects = d.transitions.map((x) => x.name);
         for (const x of d.inputRows.filter(
           (x2) => /wasapi|dshow|coreaudio|alsa|pulse|av_capture/.test(x2.kind)
@@ -24120,7 +24171,7 @@ var require_catalog = __commonJS({
         list.push(["source", a.type === "media" ? d.media : d.inputRows]);
       return list;
     }
-    module2.exports = { Catalog, nodes };
+    module2.exports = { Catalog, nodes, quickBindings };
   }
 });
 
@@ -24246,6 +24297,7 @@ var require_control = __commonJS({
           ws.on(event, () => this.catalog.invalidate());
         ws.on("CurrentSceneCollectionChanging", () => {
           if (this.obs === ws) {
+            this.finishTracking?.();
             this.catalog.switching = true;
             this.catalog.collectionChanged();
           }
@@ -24365,6 +24417,58 @@ var require_control = __commonJS({
         }));
       }
       quick(a, signal) {
+        signal.throwIfAborted();
+        const matches = (this.catalog.data?.quickBindings || []).filter((q) => q.name === a.name && (!Number(a.ms) || q.ms === Number(a.ms) || a.refs?.name?.kind === "cut_transition"));
+        const supported = a.quickMode === "direct" || a.restore !== false && a.quickMode !== "legacy";
+        if (supported && matches.length === 1 && this.transition) throw Error("\uAE30\uC874 \uC804\uD658 \uCC98\uB9AC \uC911");
+        if (supported && matches.length === 1)
+          return this.directQuick(a, matches[0], signal);
+        if (supported && matches.length > 1) throw Error("\uBE60\uB978 \uC804\uD658 \uC911\uBCF5 \xB7 \uC2DC\uAC04\uC744 \uC9C0\uC815\uD558\uC138\uC694");
+        if (a.quickMode === "direct" && matches.length !== 1) throw Error("\uBE60\uB978 \uC804\uD658 \uC5F0\uACB0 \uD655\uC778 \xB7 \uB2E4\uC2DC \uB3D9\uAE30\uD654");
+        return this.compatQuick(a, signal);
+      }
+      async directQuick(a, q, signal) {
+        const ws = this.obs, generation = this.catalog.generation, start = Date.now();
+        this.finishTracking?.();
+        const state = { name: a.name, mode: "OBS \uC9C1\uC811", elapsed: 0, finished: false };
+        this.lastQuick = state;
+        const end = (e) => {
+          if (e.transitionName !== a.name) return;
+          state.finished = true;
+          state.total = Date.now() - start;
+          cleanup();
+        };
+        let timer;
+        const began = (e) => {
+          if (e.transitionName === a.name) state.started = Date.now() - start;
+        };
+        const cleanup = () => {
+          clearTimeout(timer);
+          ws?.off?.("SceneTransitionEnded", end);
+          ws?.off?.("SceneTransitionStarted", began);
+          if (this.finishTracking === cleanup) this.finishTracking = null;
+        };
+        try {
+          const studio = await this.call("GetStudioModeEnabled");
+          signal.throwIfAborted();
+          assert2(studio.studioModeEnabled, "\uC2A4\uD29C\uB514\uC624 \uBAA8\uB4DC \uD544\uC694");
+          assert2(ws === this.obs && generation === this.catalog.generation && !this.catalog.switching && !this.catalog.refreshRequired, "\uC7A5\uBA74 \uBAA8\uC74C \uBCC0\uACBD \uC911");
+          this.finishTracking?.();
+          this.finishTracking = cleanup;
+          ws.on?.("SceneTransitionStarted", began);
+          ws.on?.("SceneTransitionEnded", end);
+          timer = setTimeout(cleanup, Math.max(3e3, q.ms + 1500));
+          timer.unref?.();
+          await this.call("TriggerHotkeyByName", { hotkeyName: q.key });
+        } catch (e) {
+          cleanup();
+          state.error = e.message;
+          throw e;
+        } finally {
+          state.elapsed = Date.now() - start;
+        }
+      }
+      compatQuick(a, signal) {
         signal.throwIfAborted();
         const generation = this.catalog.generation, obs = this.obs;
         const signature = JSON.stringify([
@@ -24741,6 +24845,7 @@ var require_control = __commonJS({
       async lists(force = false) {
         const r = {
           lastQuick: this.lastQuick,
+          quickBindings: this.catalog.data?.quickBindings || [],
           obs: !!this.obs?.ready,
           devices: {},
           audio: this.p?.obsEnabled === false ? null : await audio2({ op: "list" }).catch(() => null),

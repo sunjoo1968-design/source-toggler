@@ -1,4 +1,4 @@
-# SJ-Controller Pro · SunjooAn 2.2.0
+# SJ-Controller Pro · SunjooAn 2.2.1
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {

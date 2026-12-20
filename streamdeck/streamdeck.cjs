@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.0
+// SJ-Controller Pro · SunjooAn 2.2.1
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
 const { Equipment, audio, ctrl } = require("./control.cjs");

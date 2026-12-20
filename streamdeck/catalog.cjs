@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.0
+// SJ-Controller Pro · SunjooAn 2.2.1
 const fs = require("node:fs"),
   path = require("node:path");
 const cacheRoot =
@@ -8,6 +8,42 @@ const cacheRoot =
     "SunjooAn",
     "SJControllerPro",
   );
+// Only map saved local quick transitions when the live registration set agrees.
+async function quickBindings(collection, keys, transitions) {
+  if (!collection || !keys?.length) return [];
+  const registered = new Set(keys.filter(k=>/^OBSBasic\.QuickTransition\.\d+$/.test(k)));
+  if (!registered.size) return [];
+  const dir=process.env.SJ_OBS_SCENES || path.join(process.env.APPDATA||"", "obs-studio","basic","scenes");
+  try {
+    const cfg=await fs.promises.readFile(path.resolve(dir,"../../user.ini"),"utf8").catch(()=>"");
+    const active=cfg.match(/^SceneCollectionFile=(.+)$/m)?.[1]?.trim();
+    // user.ini can lag behind CurrentSceneCollectionChanged. Verify the name inside the file.
+    const prefer=[active?.replace(/\.json$/i,"")+".json",collection+".json",collection.replaceAll(" ","_")+".json"];
+    const files=(await fs.promises.readdir(dir,{withFileTypes:true})).filter(f=>f.isFile()&&f.name.endsWith(".json"));
+    const rank=f=>prefer.includes(f.name)?prefer.indexOf(f.name):10;
+    files.sort((a,b)=>rank(a)-rank(b));
+    let saved;
+    for(const f of files){
+      const file=path.join(dir,f.name);
+      try{
+        if((await fs.promises.stat(file)).size>32*1024*1024)continue;
+        const obj=JSON.parse((await fs.promises.readFile(file,"utf8")).replace(/^\uFEFF/,""));
+        if(obj.name===collection){saved=obj;break;}
+      }catch{}
+    }
+    if(!saved)return [];
+    const rows=saved.quick_transitions;
+    if(saved.name!==collection||!Array.isArray(rows)||registered.size!==rows.length)return [];
+    const result=[];
+    for(const q of rows){
+      const key="OBSBasic.QuickTransition."+q.id;
+      if(!Number.isSafeInteger(q.id)||!registered.delete(key))return [];
+      if(q.fade_to_black||!transitions.some(t=>t.name===q.name))continue;
+      result.push({key,name:q.name,ms:q.duration});
+    }
+    return result;
+  } catch {return []}
+}
 async function pool(list, fn) {
   let next = 0;
   await Promise.all(
@@ -143,7 +179,7 @@ class Catalog {
     this.invalidate();
     try {
       const data = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (data.format === 2) this.data = data;
+      if (data.format === 2) this.data = {...data,quickBindings:[]};
     } catch {}
   }
   invalidate() {
@@ -153,6 +189,7 @@ class Catalog {
   generation = 0;
   collectionChanged(name) {
     this.generation++;
+    this.data.quickBindings=[];
     this.expected = name;
     this.refreshRequired = true;
     this.last = 0;
@@ -179,7 +216,7 @@ class Catalog {
     }
     if (!force && !this.dirty && Date.now() - this.last < 30000) return;
     if (!force && !this.refreshRequired && Date.now() - this.last < 450) return;
-    this.pending = this.collect()
+    this.pending = this.collect(force)
       .catch((e) => {
         this.errors = ["목록 확인 · " + e.message];
         this.dirty = true;
@@ -189,7 +226,7 @@ class Catalog {
       });
     await this.pending;
   }
-  async collect() {
+  async collect(force=false) {
     const eq = this.eq,
       ws = eq.obs,
       epoch = this.epoch,
@@ -244,6 +281,14 @@ class Catalog {
       })),
     };
     d.scenes = d.sceneRows.map((x) => x.name);
+    if(generation!==this.generation||ws!==eq.obs||this.switching)return;
+    const bindingKey=JSON.stringify([generation,d.collection,hk?.hotkeys,d.transitions]);
+    if(force||this.refreshRequired||this.bindingKey!==bindingKey||(!this.bindingRows?.length && Date.now()-(this.bindingAt||0)>5000)){
+      const rows=await quickBindings(d.collection,hk?.hotkeys,d.transitions);
+      if(generation!==this.generation||ws!==eq.obs||this.switching)return;
+      this.bindingAt=Date.now();this.bindingRows=rows;this.bindingKey=bindingKey;
+    }
+    d.quickBindings=this.bindingRows;
     d.effects = d.transitions.map((x) => x.name);
     for (const x of d.inputRows.filter((x) =>
       /wasapi|dshow|coreaudio|alsa|pulse|av_capture/.test(x.kind),
@@ -608,4 +653,4 @@ function fields(d, a) {
     list.push(["source", a.type === "media" ? d.media : d.inputRows]);
   return list;
 }
-module.exports = { Catalog, nodes };
+module.exports = { Catalog, nodes, quickBindings };

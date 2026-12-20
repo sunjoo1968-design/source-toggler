@@ -117,6 +117,7 @@ class Equipment {
       ws.on(event, () => this.catalog.invalidate());
     ws.on("CurrentSceneCollectionChanging", () => {
       if (this.obs === ws) {
+        this.finishTracking?.();
         this.catalog.switching = true;
         this.catalog.collectionChanged();
       }
@@ -259,6 +260,48 @@ class Equipment {
     }));
   }
   quick(a, signal) {
+    signal.throwIfAborted();
+    const matches=(this.catalog.data?.quickBindings||[]).filter(q=>q.name===a.name &&
+      (!Number(a.ms)||q.ms===Number(a.ms)||a.refs?.name?.kind==="cut_transition"));
+    const supported=a.quickMode==="direct" || (a.restore!==false && a.quickMode!=="legacy");
+    if(supported && matches.length===1 && this.transition)throw Error("기존 전환 처리 중");
+    if(supported && matches.length===1)
+      return this.directQuick(a,matches[0],signal);
+    if(supported && matches.length>1)throw Error("빠른 전환 중복 · 시간을 지정하세요");
+    if(a.quickMode==="direct" && matches.length!==1)throw Error("빠른 전환 연결 확인 · 다시 동기화");
+    return this.compatQuick(a,signal);
+  }
+  async directQuick(a,q,signal){
+    const ws=this.obs, generation=this.catalog.generation, start=Date.now();
+    this.finishTracking?.();
+    const state={name:a.name,mode:"OBS 직접",elapsed:0,finished:false};
+    this.lastQuick=state;
+    const end=e=>{
+      if(e.transitionName!==a.name)return;
+      state.finished=true;state.total=Date.now()-start;cleanup();
+    };
+    let timer;
+    const began=e=>{if(e.transitionName===a.name)state.started=Date.now()-start};
+    const cleanup=()=>{
+      clearTimeout(timer);ws?.off?.("SceneTransitionEnded",end);ws?.off?.("SceneTransitionStarted",began);
+      if(this.finishTracking===cleanup)this.finishTracking=null;
+    };
+    try{
+      const studio=await this.call("GetStudioModeEnabled");
+      signal.throwIfAborted();
+      assert(studio.studioModeEnabled,"스튜디오 모드 필요");
+      assert(ws===this.obs&&generation===this.catalog.generation&&!this.catalog.switching&&!this.catalog.refreshRequired,"장면 모음 변경 중");
+      this.finishTracking?.();
+      this.finishTracking=cleanup;
+      ws.on?.("SceneTransitionStarted",began);
+      ws.on?.("SceneTransitionEnded",end);
+      timer=setTimeout(cleanup,Math.max(3000,q.ms+1500));timer.unref?.();
+      // No retry after dispatch, even when the response is lost.
+      await this.call("TriggerHotkeyByName",{hotkeyName:q.key});
+    }catch(e){cleanup();state.error=e.message;throw e}
+    finally{state.elapsed=Date.now()-start}
+  }
+  compatQuick(a, signal) {
     signal.throwIfAborted();
     const generation = this.catalog.generation,
       obs = this.obs;
@@ -706,6 +749,7 @@ class Equipment {
   async lists(force = false) {
     const r = {
       lastQuick:this.lastQuick,
+      quickBindings:this.catalog.data?.quickBindings||[],
       obs: !!this.obs?.ready,
       devices: {},
       audio:
