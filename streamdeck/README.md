@@ -1,4 +1,12 @@
-# SJ-Controller Pro 2.2.4 · SunjooAn · Windows x64 · Stream Deck 6.9+ · OBS 33
+# SJ-Controller Pro 2.2.5 · SunjooAn · Windows x64 · Stream Deck 6.9+ · OBS 33
+
+## SJ-Controller Pro v2.2.5
+
+같은 장면과 그룹을 사용하는 여러 키가 OBS 조회 결과를 공유합니다. PGM·PVW 전환, 소스 표시와 숨김, 음소거를 이벤트로 갱신하고 누락에 대비해 약 3초마다 상태를 다시 확인합니다. 키를 눌렀을 때의 제어 요청과 표시용 상태는 분리했습니다. 기존 버튼 ID, 설정, 복합 동작 순서와 연결 끊김 표시를 유지합니다.
+
+모의 OBS에서 같은 장면의 소스 키 30개를 5회 연속 갱신할 때 장면 항목 목록 요청이 150회에서 1회로 줄었습니다. 32개 키 상태 갱신은 추가 요청 없이 약 20ms가 걸렸습니다. 실물 장비의 부하와 반응 시간은 환경에 따라 다릅니다. 방송 종료 후 업데이트하고 사전 점검하세요.
+
+SunjooAn · Windows x64 · OBS 33 · Stream Deck 6.9+
 
 ## SJ-Controller Pro v2.2.4
 
@@ -25,7 +33,7 @@ OBS 33의 로컬 장면 모음 설정과 등록된 빠른 전환 번호를 대�
 
 Windows · Stream Deck 6.9 이상 · OBS Studio 33 용 Stream Deck 플러그인
 
-[Stream Deck 플러그인 다운로드](https://github.com/sunjoo1968-design/source-toggler/releases/download/streamdeck-pro-v2.2.4/com.sunjooan.sj-controller.streamDeckPlugin)
+[Stream Deck 플러그인 다운로드](https://github.com/sunjoo1968-design/source-toggler/releases/download/streamdeck-pro-v2.2.5/com.sunjooan.sj-controller.streamDeckPlugin)
 
 ## v2.2.3 설치 안내 · SunjooAn
 

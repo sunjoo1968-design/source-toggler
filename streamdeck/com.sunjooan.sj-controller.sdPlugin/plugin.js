@@ -31,6 +31,120 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
+// feedback.cjs
+var require_feedback = __commonJS({
+  "feedback.cjs"(exports2, module2) {
+    function shared2(map, key, fetch) {
+      if (!map.has(key)) map.set(key, fetch());
+      return map.get(key);
+    }
+    var events = [
+      "CurrentProgramSceneChanged",
+      "CurrentPreviewSceneChanged",
+      "SceneItemEnableStateChanged",
+      "InputMuteStateChanged"
+    ];
+    var Feedback = class {
+      entries = /* @__PURE__ */ new Map();
+      revision = 0;
+      changes = { bus: 0, mute: 0, visible: 0 };
+      constructor(eq) {
+        this.eq = eq;
+      }
+      reset() {
+        this.entries.clear();
+        this.revision++;
+      }
+      bind(ws) {
+        this.reset();
+        this.socket = ws;
+        for (const event of events) ws.on(event, (data) => {
+          if (this.eq.obs !== ws || !ws.ready || this.eq.catalog.switching) return;
+          this.change(event, data);
+        });
+      }
+      read(type, args) {
+        const eq = this.eq;
+        if (!eq.obs?.ready || eq.catalog.switching || this.socket !== eq.obs)
+          return eq.call(type, args);
+        const key = JSON.stringify([type, args]);
+        const now = Date.now(), old = this.entries.get(key);
+        if (old && (old.pending || now < old.until)) return old.promise;
+        const entry = { pending: true };
+        if (this.entries.size >= 512) this.entries.delete(this.entries.keys().next().value);
+        this.entries.set(key, entry);
+        entry.promise = Promise.resolve().then(() => eq.call(type, args)).then((value) => {
+          entry.pending = false;
+          entry.until = Date.now() + 3e3;
+          entry.value = value;
+          return value;
+        }).catch((err) => {
+          if (this.entries.get(key) === entry) this.entries.delete(key);
+          throw err;
+        });
+        return entry.promise;
+      }
+      // After a local write, don't wait for the periodic refresh if OBS omitted an event.
+      afterWrite(kind, prior) {
+        if (this.changes[kind] !== prior) return;
+        const types = kind === "visible" ? ["GetSceneItemList", "GetGroupSceneItemList"] : kind === "mute" ? ["GetInputMute"] : ["GetCurrentProgramScene", "GetCurrentPreviewScene"];
+        for (const key of this.entries.keys()) if (types.includes(JSON.parse(key)[0])) this.entries.delete(key);
+        this.notify?.(kind);
+      }
+      change(event, d) {
+        const catalog = this.eq.catalog;
+        const item = event === "SceneItemEnableStateChanged";
+        const mute = event === "InputMuteStateChanged";
+        const preview = event === "CurrentPreviewSceneChanged";
+        const patch = (data) => {
+          if (!data || mute) return;
+          if (item) {
+            const row = data.tree?.[d.sceneName]?.find((r) => r.id === d.sceneItemId);
+            if (row) row.on = d.sceneItemEnabled;
+          } else data[preview ? "preview" : "program"] = d.sceneName;
+        };
+        patch(catalog.data);
+        if (catalog.pending) {
+          const generation = catalog.generation;
+          catalog.pending.then(() => {
+            if (generation === catalog.generation && !catalog.switching) patch(catalog.data);
+          });
+        }
+        const update = (type, args, apply) => {
+          const key = JSON.stringify([type, args]), entry = this.entries.get(key);
+          if (!entry) return;
+          if (entry.pending || !apply(entry.value)) this.entries.delete(key);
+        };
+        if (item) {
+          for (const type of ["GetSceneItemList", "GetGroupSceneItemList"]) {
+            update(type, { sceneName: d.sceneName }, (value) => {
+              const row = value.sceneItems?.find((r) => r.sceneItemId === d.sceneItemId);
+              if (!row) return false;
+              row.sceneItemEnabled = d.sceneItemEnabled;
+              return true;
+            });
+          }
+        } else if (mute) {
+          update("GetInputMute", { inputName: d.inputName }, (value) => {
+            value.inputMuted = d.inputMuted;
+            return true;
+          });
+        } else {
+          update(preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene", void 0, (value) => {
+            value[preview ? "currentPreviewSceneName" : "currentProgramSceneName"] = d.sceneName;
+            value[preview ? "currentPreviewSceneUuid" : "currentProgramSceneUuid"] = d.sceneUuid;
+            return true;
+          });
+        }
+        const kind = item ? "visible" : mute ? "mute" : "bus";
+        this.changes[kind]++;
+        this.notify?.(kind);
+      }
+    };
+    module2.exports = { Feedback, shared: shared2 };
+  }
+});
+
 // node_modules/ws/lib/constants.js
 var require_constants = __commonJS({
   "node_modules/ws/lib/constants.js"(exports2, module2) {
@@ -24229,6 +24343,7 @@ var require_control = __commonJS({
     var ctrl2 = (a) => pipe("Controller", a);
     var { Catalog, nodes } = require_catalog();
     var Equipment2 = class {
+      display = new (require_feedback()).Feedback(this);
       catalog = new Catalog(this);
       lastError = "OBS \uC5F0\uACB0 \uB300\uAE30";
       devices = /* @__PURE__ */ new Map();
@@ -24274,6 +24389,7 @@ var require_control = __commonJS({
         if (Date.now() < this.resumeAfter) return;
         if (this.p?.obsEnabled === false || this.obs || !this.p?.port) return;
         const ws = this.obs = new OBSWebSocket();
+        this.display.bind(ws);
         for (const event of [
           "InputCreated",
           "InputRemoved",
@@ -24281,11 +24397,8 @@ var require_control = __commonJS({
           "SceneCreated",
           "SceneRemoved",
           "SceneNameChanged",
-          "CurrentProgramSceneChanged",
-          "CurrentPreviewSceneChanged",
           "SceneItemCreated",
           "SceneItemRemoved",
-          "SceneItemEnableStateChanged",
           "SceneItemListReindexed",
           "SourceFilterCreated",
           "SourceFilterRemoved",
@@ -24295,9 +24408,14 @@ var require_control = __commonJS({
           "SceneTransitionListChanged",
           "StudioModeStateChanged"
         ])
-          ws.on(event, () => this.catalog.invalidate());
+          ws.on(event, () => {
+            if (this.obs !== ws) return;
+            this.display.reset();
+            this.catalog.invalidate();
+          });
         ws.on("CurrentSceneCollectionChanging", () => {
           if (this.obs === ws) {
+            this.display.reset();
             this.finishTracking?.();
             clearTimeout(this.resumeTimer);
             this.catalog.switching = true;
@@ -24308,6 +24426,7 @@ var require_control = __commonJS({
           if (this.obs !== ws) return;
           clearTimeout(this.resumeTimer);
           this.catalog.switching = true;
+          this.display.reset();
           this.catalog.collectionChanged(e.sceneCollectionName);
           this.resumeTimer = setTimeout(() => {
             if (this.obs !== ws) return;
@@ -24319,6 +24438,7 @@ var require_control = __commonJS({
         const off = () => {
           if (this.obs === ws && ws.ready) this.lastError = "OBS \uC5F0\uACB0 \uB04A\uAE40";
           if (ws === this.obs) {
+            this.display.reset();
             if (this.catalog.switching) this.resumeAfter = Date.now() + 3e3;
             this.obs = null;
             this.catalog.collectionChanged();
@@ -24379,9 +24499,9 @@ var require_control = __commonJS({
         );
         return d || {};
       }
-      async targets(a) {
+      async targets(a, read = this.call) {
         const preview = a.scope === "preview";
-        const sceneName = a.scope === "named" ? assert2(a.scene, "\uC7A5\uBA74 \uC120\uD0DD") : (await this.call(
+        const sceneName = a.scope === "named" ? assert2(a.scene, "\uC7A5\uBA74 \uC120\uD0DD") : (await read(
           preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene"
         ))[preview ? "currentPreviewSceneName" : "currentProgramSceneName"];
         if (a.picks?.length && !a.all) {
@@ -24399,7 +24519,7 @@ var require_control = __commonJS({
             ];
             assert2(unique.length === 1, "\uC18C\uC2A4 \uC5F0\uACB0 \uD655\uC778 \xB7 " + x.name);
             const y = unique[0];
-            const fresh = await this.call(
+            const fresh = await read(
               current.groups.includes(y.parent) ? "GetGroupSceneItemList" : "GetSceneItemList",
               { sceneName: y.parent }
             );
@@ -24419,7 +24539,7 @@ var require_control = __commonJS({
           }
           return items2;
         }
-        const items = (await this.call(a.group ? "GetGroupSceneItemList" : "GetSceneItemList", {
+        const items = (await read(a.group ? "GetGroupSceneItemList" : "GetSceneItemList", {
           sceneName
         })).sceneItems;
         const list = a.all ? items : (a.sources || [a.source]).map((source) => {
@@ -25164,6 +25284,7 @@ var require_editor_server = __commonJS({
 });
 
 // streamdeck.cjs
+var { shared } = require_feedback();
 var WebSocket = require_ws();
 var { execFileSync } = require("node:child_process");
 var { Equipment, audio, ctrl } = require_control();
@@ -25301,6 +25422,7 @@ function app(ws, plugin, register) {
     });
   }
   async function feedback(c, k, state, buses) {
+    const read = (type, args) => shared(buses, JSON.stringify([type, args]), () => type === "GetMediaInputStatus" || !eq.display ? eq.call(type, args) : eq.display.read(type, args));
     const s = k.s;
     const list = compile(s, p).flatMap((g) => g.list).map((a) => eq.catalog.resolve(a));
     k.compound = list.length > 1;
@@ -25309,7 +25431,9 @@ function app(ws, plugin, register) {
       await buses.router;
       if (keys.get(c) !== k) return;
     }
-    const problem = fault(list, eq, state, p.offline, buses.router ? !await buses.router : false);
+    const audioDown = list.some((a) => a.type === "audio" && a.op === "preset") && !await buses.router;
+    if (keys.get(c) !== k || k.cycle !== buses.id) return;
+    const problem = fault(list, eq, state, p.offline, audioDown);
     if (problem) return disconnected(c, k, problem);
     k.offline = false;
     let thumb;
@@ -25376,21 +25500,20 @@ function app(ws, plugin, register) {
         if (a.type !== "mic") votes.push(r.mode === "SJ");
       } else if (a.type === "cancel") title ||= "\uB300\uAE30 \uCDE8\uC18C";
       else if (a.type === "media") {
-        const x = await eq.call("GetMediaInputStatus", { inputName: a.source });
+        const x = await read("GetMediaInputStatus", { inputName: a.source });
         let left = Math.max(
           0,
           Math.ceil(((x.mediaDuration || 0) - (x.mediaCursor || 0)) / 1e3)
         );
         if (a.thumbnail)
-          thumb = await eq.catalog.image(a.source, 144).then((x2) => x2.replace("data:image/jpg;", "data:image/jpeg;")).catch(() => null);
+          thumb = await shared(buses, "thumb:" + a.source, () => eq.catalog.image(a.source, 144)).then((x2) => x2.replace("data:image/jpg;", "data:image/jpeg;")).catch(() => null);
         if (a.remaining === false) title ||= a.source;
         else
           title = (s.title || a.source) + "\n" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
         votes.push(x.mediaState === "OBS_MEDIA_STATE_PLAYING");
       } else if (a.type === "scene") {
         const type = a.preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene";
-        if (!buses.has(type)) buses.set(type, eq.call(type));
-        const r = await buses.get(type);
+        const r = await read(type);
         if (eq.catalog.switching || buses.generation !== eq.catalog.generation) return;
         title ||= a.scene;
         red = !a.preview;
@@ -25400,20 +25523,18 @@ function app(ws, plugin, register) {
         );
       } else if (a.type === "visible") {
         title ||= a.picks?.[0]?.name || a.sources?.[0] || "\uC18C\uC2A4";
-        for (const item of await eq.targets(a)) {
+        for (const item of await eq.targets(a, read)) {
           visibleItems.set(JSON.stringify([item.sceneName, item.sceneItemId]), { enabled: item.enabled, op: a.op });
         }
       } else if (a.type === "mute") {
         title ||= a.source + "\nMUTE";
         votes.push(
-          (await eq.call("GetInputMute", { inputName: a.source })).inputMuted
+          (await read("GetInputMute", { inputName: a.source })).inputMuted
         );
       } else if (a.type === "dsk" && a.name) {
         title ||= a.name;
-        const r = await eq.vendor("downstream-keyer", "dsk_get_scene", {
-          dsk_name: a.name,
-          view_name: a.view || ""
-        });
+        const data = { dsk_name: a.name, view_name: a.view || "" };
+        const r = await shared(buses, "dsk:" + JSON.stringify(data), () => eq.vendor("downstream-keyer", "dsk_get_scene", data));
         votes.push(!!r.scene && (!a.scene || r.scene === a.scene));
       } else {
         title ||= a.name || a.op || a.type;
@@ -25430,7 +25551,7 @@ function app(ws, plugin, register) {
       }
     }
     const on = votes.length && votes.every(Boolean), mismatch = votes.some(Boolean) && !on;
-    if (keys.get(c) !== k) return;
+    if (keys.get(c) !== k || buses.generation !== eq.catalog.generation || k.cycle !== buses.id || buses.revision !== eq.display?.revision) return;
     draw(
       c,
       title || "\uC124\uC815",
@@ -25439,33 +25560,46 @@ function app(ws, plugin, register) {
       thumb
     );
   }
-  async function poll() {
+  const pendingEvents = /* @__PURE__ */ new Set();
+  let eventTimer;
+  function notify(kind) {
+    pendingEvents.add(kind);
+    if (!eventTimer) eventTimer = setTimeout(() => {
+      eventTimer = null;
+      if (pendingEvents.size) poll(true);
+    }, 16);
+  }
+  if (eq.display) eq.display.notify = notify;
+  async function poll(eventsOnly = false) {
     const buses = /* @__PURE__ */ new Map();
     buses.generation = eq.catalog.generation;
-    if (busy || !keys.size) return;
-    busy = true;
+    if (busy && !eventsOnly || !keys.size) return;
+    buses.id = /* @__PURE__ */ Symbol();
+    buses.revision = eq.display?.revision;
+    const changed = new Set(pendingEvents);
+    pendingEvents.clear();
+    const entries = [...keys].map(([c, k]) => [c, k, compileSafe(k.s, p)]).filter(([, , plan]) => !eventsOnly || plan.some((a) => changed.has(a.type) || changed.has("bus") && (a.type === "scene" || a.type === "visible" && a.scope !== "named")));
+    if (!eventsOnly) busy = true;
     try {
       if (eq.obs?.ready && eq.catalog.dirty) eq.catalog.sync().catch(() => {
       });
-      const state = !p.obsEnabled ? null : await ctrl({ action: "status" }).catch(() => null);
-      await Promise.all(
-        [...keys].map(
-          ([c, k]) => feedback(c, k, state, buses).catch((err) => {
-            if (keys.get(c) !== k) return;
-            const problem = fault(
-              compileSafe(k.s, p),
-              eq,
-              state,
-              p.offline,
-              /AudioRouter|연결 종료|응답 없음/.test(err.message)
-            );
-            if (problem) return disconnected(c, k, problem);
-            draw(c, k.label || fallback(k.s), 2, "#282f3b");
-          })
-        )
-      );
+      let controller;
+      await Promise.all(entries.map(async ([c, k, plan]) => {
+        k.cycle = buses.id;
+        const state = p.obsEnabled && plan.some((a) => a.type === "camera") ? await (controller ||= ctrl({ action: "status" }).catch(() => null)) : null;
+        if (keys.get(c) !== k || k.cycle !== buses.id) return;
+        try {
+          await feedback(c, k, state, buses);
+        } catch (err) {
+          if (keys.get(c) !== k || k.cycle !== buses.id || buses.generation !== eq.catalog.generation) return;
+          const problem = fault(plan, eq, state, p.offline, /AudioRouter|연결 종료|응답 없음/.test(err.message));
+          if (problem) return disconnected(c, k, problem);
+          draw(c, k.label || fallback(k.s), 2, "#282f3b");
+        }
+      }));
     } finally {
-      busy = false;
+      if (!eventsOnly) busy = false;
+      if (pendingEvents.size) notify(pendingEvents.values().next().value);
     }
   }
   async function press(c, s, test = false) {
@@ -25508,7 +25642,11 @@ function app(ws, plugin, register) {
         await eq.catalog.prepare();
       signal.throwIfAborted();
       if (targets.length && startedGeneration !== eq.catalog.generation) throw Error("\uC7A5\uBA74 \uBAA8\uC74C \uBCC0\uACBD\uC73C\uB85C \uC911\uB2E8");
-      return eq.execute(eq.catalog.resolve(a), signal);
+      const kind = { visible: "visible", mute: "mute", scene: "bus", transition: "bus" }[a.type];
+      const prior = eq.display?.changes[kind];
+      const result = await eq.execute(eq.catalog.resolve(a), signal);
+      if (kind && startedGeneration === eq.catalog.generation) eq.display?.afterWrite(kind, prior);
+      return result;
     });
     if (k) {
       k.compound = plan.length > 1;

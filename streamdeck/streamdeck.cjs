@@ -1,4 +1,5 @@
-// SJ-Controller Pro · SunjooAn 2.2.4
+// SJ-Controller Pro · SunjooAn 2.2.5
+const {shared}=require("./feedback.cjs");
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
 const { Equipment, audio, ctrl } = require("./control.cjs");
@@ -206,6 +207,8 @@ function app(ws, plugin, register) {
     });
   }
   async function feedback(c, k, state, buses) {
+    const read=(type,args)=>shared(buses,JSON.stringify([type,args]),()=>
+      type==="GetMediaInputStatus"||!eq.display ? eq.call(type,args) : eq.display.read(type,args));
     const s = k.s;
     const list = compile(s, p)
       .flatMap((g) => g.list)
@@ -216,7 +219,9 @@ function app(ws, plugin, register) {
       await buses.router;
       if(keys.get(c)!==k)return;
     }
-    const problem=fault(list,eq,state,p.offline,buses.router ? !(await buses.router) : false);
+    const audioDown=list.some(a=>a.type==="audio"&&a.op==="preset") && !(await buses.router);
+    if(keys.get(c)!==k||k.cycle!==buses.id)return;
+    const problem=fault(list,eq,state,p.offline,audioDown);
     if(problem)return disconnected(c,k,problem);
     k.offline=false;
     let thumb;
@@ -300,14 +305,13 @@ function app(ws, plugin, register) {
         if (a.type !== "mic") votes.push(r.mode === "SJ");
       } else if (a.type === "cancel") title ||= "대기 취소";
       else if (a.type === "media") {
-        const x = await eq.call("GetMediaInputStatus", { inputName: a.source });
+        const x = await read("GetMediaInputStatus", { inputName: a.source });
         let left = Math.max(
           0,
           Math.ceil(((x.mediaDuration || 0) - (x.mediaCursor || 0)) / 1000),
         );
         if (a.thumbnail)
-          thumb = await eq.catalog
-            .image(a.source, 144)
+          thumb = await shared(buses,"thumb:"+a.source,()=>eq.catalog.image(a.source,144))
             .then((x) => x.replace("data:image/jpg;", "data:image/jpeg;"))
             .catch(() => null);
         if (a.remaining === false) title ||= a.source;
@@ -321,8 +325,7 @@ function app(ws, plugin, register) {
         votes.push(x.mediaState === "OBS_MEDIA_STATE_PLAYING");
       } else if (a.type === "scene") {
         const type = a.preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene";
-        if (!buses.has(type)) buses.set(type, eq.call(type));
-        const r = await buses.get(type);
+        const r = await read(type);
         if (eq.catalog.switching || buses.generation !== eq.catalog.generation) return;
         title ||= a.scene;
         red = !a.preview;
@@ -334,21 +337,19 @@ function app(ws, plugin, register) {
         );
       } else if (a.type === "visible") {
         title ||= a.picks?.[0]?.name || a.sources?.[0] || "소스";
-        for(const item of await eq.targets(a)){
+        for(const item of await eq.targets(a,read)){
           // Later steps may override the same source after a delay.
           visibleItems.set(JSON.stringify([item.sceneName,item.sceneItemId]),{enabled:item.enabled,op:a.op});
         }
       } else if (a.type === "mute") {
         title ||= a.source + "\nMUTE";
         votes.push(
-          (await eq.call("GetInputMute", { inputName: a.source })).inputMuted,
+          (await read("GetInputMute", { inputName: a.source })).inputMuted,
         );
       } else if (a.type === "dsk" && a.name) {
         title ||= a.name;
-        const r = await eq.vendor("downstream-keyer", "dsk_get_scene", {
-          dsk_name: a.name,
-          view_name: a.view || "",
-        });
+        const data={dsk_name:a.name,view_name:a.view||""};
+        const r=await shared(buses,"dsk:"+JSON.stringify(data),()=>eq.vendor("downstream-keyer","dsk_get_scene",data));
         votes.push(!!r.scene && (!a.scene || r.scene === a.scene));
       } else {
         title ||= a.name || a.op || a.type;
@@ -366,7 +367,7 @@ function app(ws, plugin, register) {
     }
     const on = votes.length && votes.every(Boolean),
       mismatch = votes.some(Boolean) && !on;
-    if (keys.get(c) !== k) return;
+    if (keys.get(c) !== k || buses.generation!==eq.catalog.generation || k.cycle!==buses.id || buses.revision!==eq.display?.revision) return;
     draw(
       c,
       title || "설정",
@@ -385,29 +386,47 @@ function app(ws, plugin, register) {
       thumb,
     );
   }
-  async function poll() {
+  const pendingEvents=new Set();
+  let eventTimer;
+  function notify(kind){
+    pendingEvents.add(kind);
+    if(!eventTimer)eventTimer=setTimeout(()=>{
+      eventTimer=null;
+      if(pendingEvents.size)poll(true);
+    },16);
+  }
+  if(eq.display)eq.display.notify=notify;
+  async function poll(eventsOnly=false) {
     const buses = new Map();
     buses.generation = eq.catalog.generation;
-    if (busy || !keys.size) return;
-    busy = true;
+    if ((busy && !eventsOnly) || !keys.size) return;
+    buses.id=Symbol();
+    buses.revision=eq.display?.revision;
+    const changed=new Set(pendingEvents);
+    pendingEvents.clear();
+    const entries=[...keys].map(([c,k])=>[c,k,compileSafe(k.s,p)])
+      .filter(([, ,plan])=>!eventsOnly||plan.some(a=>changed.has(a.type)||
+        (changed.has("bus")&&(a.type==="scene"||a.type==="visible"&&a.scope!=="named"))));
+    if(!eventsOnly)busy = true;
     try {
       if (eq.obs?.ready && eq.catalog.dirty) eq.catalog.sync().catch(() => {});
-      const state = !p.obsEnabled
-        ? null
-        : await ctrl({ action: "status" }).catch(() => null);
-      await Promise.all(
-        [...keys].map(([c, k]) =>
-          feedback(c, k, state, buses).catch((err) => {
-            if(keys.get(c)!==k)return;
-            const problem=fault(compileSafe(k.s,p),eq,state,p.offline,
-              /AudioRouter|연결 종료|응답 없음/.test(err.message));
-            if(problem)return disconnected(c,k,problem);
-            draw(c, k.label || fallback(k.s), 2, "#282f3b");
-          }),
-        ),
-      );
+      let controller;
+      await Promise.all(entries.map(async ([c,k,plan])=>{
+        k.cycle=buses.id;
+        const state=p.obsEnabled && plan.some(a=>a.type==="camera")
+          ? await (controller ||= ctrl({action:"status"}).catch(()=>null)) : null;
+        if(keys.get(c)!==k||k.cycle!==buses.id)return;
+        try{await feedback(c,k,state,buses);}
+        catch(err){
+          if(keys.get(c)!==k||k.cycle!==buses.id||buses.generation!==eq.catalog.generation)return;
+          const problem=fault(plan,eq,state,p.offline,/AudioRouter|연결 종료|응답 없음/.test(err.message));
+          if(problem)return disconnected(c,k,problem);
+          draw(c,k.label||fallback(k.s),2,"#282f3b");
+        }
+      }));
     } finally {
-      busy = false;
+      if(!eventsOnly)busy = false;
+      if(pendingEvents.size)notify(pendingEvents.values().next().value);
     }
   }
   async function press(c, s, test = false) {
@@ -478,7 +497,11 @@ function app(ws, plugin, register) {
         await eq.catalog.prepare();
       signal.throwIfAborted();
       if(targets.length && startedGeneration!==eq.catalog.generation)throw Error("장면 모음 변경으로 중단");
-      return eq.execute(eq.catalog.resolve(a), signal);
+      const kind={visible:"visible",mute:"mute",scene:"bus",transition:"bus"}[a.type];
+      const prior=eq.display?.changes[kind];
+      const result=await eq.execute(eq.catalog.resolve(a), signal);
+      if(kind && startedGeneration===eq.catalog.generation)eq.display?.afterWrite(kind,prior);
+      return result;
     });
     if (k) {
       k.compound=plan.length>1;

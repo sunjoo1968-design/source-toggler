@@ -49,6 +49,7 @@ const audio = (a) => pipe("AudioRouter", a);
 const ctrl = (a) => pipe("Controller", a);
 const { Catalog, nodes } = require("./catalog.cjs");
 class Equipment {
+  display = new (require("./feedback.cjs").Feedback)(this);
   catalog = new Catalog(this);
   lastError = "OBS 연결 대기";
 
@@ -93,6 +94,7 @@ class Equipment {
     if (this.p?.obsEnabled === false || this.obs || !this.p?.port) return;
     const ws = (this.obs = new OBSWebSocket());
 
+    this.display.bind(ws);
     for (const event of [
       "InputCreated",
       "InputRemoved",
@@ -101,11 +103,8 @@ class Equipment {
       "SceneRemoved",
       "SceneNameChanged",
 
-      "CurrentProgramSceneChanged",
-      "CurrentPreviewSceneChanged",
       "SceneItemCreated",
       "SceneItemRemoved",
-      "SceneItemEnableStateChanged",
       "SceneItemListReindexed",
       "SourceFilterCreated",
       "SourceFilterRemoved",
@@ -115,9 +114,14 @@ class Equipment {
       "SceneTransitionListChanged",
       "StudioModeStateChanged",
     ])
-      ws.on(event, () => this.catalog.invalidate());
+      ws.on(event, () => {
+        if(this.obs!==ws)return;
+        this.display.reset();
+        this.catalog.invalidate();
+      });
     ws.on("CurrentSceneCollectionChanging", () => {
       if (this.obs === ws) {
+        this.display.reset();
         this.finishTracking?.();
         clearTimeout(this.resumeTimer);
         this.catalog.switching = true;
@@ -128,6 +132,7 @@ class Equipment {
       if (this.obs !== ws) return;
       clearTimeout(this.resumeTimer);
       this.catalog.switching = true;
+      this.display.reset();
       this.catalog.collectionChanged(e.sceneCollectionName);
       this.resumeTimer = setTimeout(() => {
         if (this.obs !== ws) return;
@@ -139,6 +144,7 @@ class Equipment {
       if (this.obs === ws && ws.ready) this.lastError = "OBS 연결 끊김";
 
       if (ws === this.obs) {
+        this.display.reset();
         if (this.catalog.switching) this.resumeAfter = Date.now() + 3000;
         this.obs = null;
         this.catalog.collectionChanged();
@@ -203,13 +209,13 @@ class Equipment {
     );
     return d || {};
   }
-  async targets(a) {
+  async targets(a,read=this.call) {
     const preview = a.scope === "preview";
     const sceneName =
       a.scope === "named"
         ? assert(a.scene, "장면 선택")
         : (
-            await this.call(
+            await read(
               preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene",
             )
           )[preview ? "currentPreviewSceneName" : "currentProgramSceneName"];
@@ -233,7 +239,7 @@ class Equipment {
         ];
         assert(unique.length === 1, "소스 연결 확인 · " + x.name);
         const y = unique[0];
-        const fresh = await this.call(
+        const fresh = await read(
           current.groups.includes(y.parent)
             ? "GetGroupSceneItemList"
             : "GetSceneItemList",
@@ -258,7 +264,7 @@ class Equipment {
       return items;
     }
     const items = (
-      await this.call(a.group ? "GetGroupSceneItemList" : "GetSceneItemList", {
+      await read(a.group ? "GetGroupSceneItemList" : "GetSceneItemList", {
         sceneName,
       })
     ).sceneItems;

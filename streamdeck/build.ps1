@@ -1,4 +1,4 @@
-# SJ-Controller Pro · SunjooAn 2.2.4
+# SJ-Controller Pro · SunjooAn 2.2.5
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -17,6 +17,8 @@ try {
  if($LASTEXITCODE){throw 'catalog test'}
  node regression.cjs
  if($LASTEXITCODE){throw 'regression'}
+ node feedback-test.cjs
+ if($LASTEXITCODE){throw 'event feedback'}
  node compound-test.cjs
  if($LASTEXITCODE){throw 'compound feedback'}
  node disconnect-test.cjs
