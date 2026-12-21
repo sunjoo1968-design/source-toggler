@@ -1,4 +1,10 @@
-# SJ-Controller Pro 2.2.3 · SunjooAn · Windows x64 · Stream Deck 6.9+ · OBS 33
+# SJ-Controller Pro 2.2.4 · SunjooAn · Windows x64 · Stream Deck 6.9+ · OBS 33
+
+## SJ-Controller Pro v2.2.4
+
+ATEM 매크로 → 대기 → OBS 소스 표시 복합 키의 배경색을 수정했습니다. 실행 중에는 파란색, 실행을 마치고 소스가 표시되면 빨간색, 숨기면 기존 배경색으로 돌아갑니다. OBS에서 직접 표시 상태를 바꿔도 반영합니다. 연결 끊김 경고와 기존 키 설정은 유지됩니다.
+
+SunjooAn · Windows x64 · OBS 33 · Stream Deck 6.9+
 
 ## SJ-Controller Pro v2.2.3
 
@@ -19,7 +25,7 @@ OBS 33의 로컬 장면 모음 설정과 등록된 빠른 전환 번호를 대�
 
 Windows · Stream Deck 6.9 이상 · OBS Studio 33 용 Stream Deck 플러그인
 
-[Stream Deck 플러그인 다운로드](https://github.com/sunjoo1968-design/source-toggler/releases/download/streamdeck-pro-v2.2.3/com.sunjooan.sj-controller.streamDeckPlugin)
+[Stream Deck 플러그인 다운로드](https://github.com/sunjoo1968-design/source-toggler/releases/download/streamdeck-pro-v2.2.4/com.sunjooan.sj-controller.streamDeckPlugin)
 
 ## v2.2.3 설치 안내 · SunjooAn
 

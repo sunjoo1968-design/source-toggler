@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.3
+// SJ-Controller Pro · SunjooAn 2.2.4
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
 const { Equipment, audio, ctrl } = require("./control.cjs");
@@ -139,7 +139,12 @@ function app(ws, plugin, register) {
         : state === 1 || bg === "#008344"
           ? bg
           : null;
-    const fill = style.background || bg;
+    // A custom background is the resting color. Compound keys need visible feedback
+    // even after a momentary action (such as an ATEM macro) has finished.
+    const compound = k.compound;
+    const fill = compound && k.running ? "#1455cc"
+      : compound && (state === 1 || bg === "#bd580b") ? bg
+      : style.background || bg;
     const cache = JSON.stringify([title, state, fill, thumb, status, style]);
     if (k.last === cache) return;
     k.last = cache;
@@ -205,6 +210,7 @@ function app(ws, plugin, register) {
     const list = compile(s, p)
       .flatMap((g) => g.list)
       .map((a) => eq.catalog.resolve(a));
+    k.compound=list.length>1;
     if(list.some(a=>a.type==="audio" && a.op==="preset")){
       buses.router ||= audio({op:"list"}).then(()=>true,()=>false);
       await buses.router;
@@ -224,6 +230,7 @@ function app(ws, plugin, register) {
       preview = false,
       red = false,
       live = false;
+    const visibleItems=new Map();
     for (const a of list) {
       if (a.type === "camera") {
         assert(state, "Controller");
@@ -259,7 +266,7 @@ function app(ws, plugin, register) {
         assert(d?.online, "ATEM");
         const st = d.atem.state,
           idx = +(a.bank || 1) - 1,
-          me = st.video.mixEffects[idx];
+          me = st.video?.mixEffects?.[idx];
         title ||= (a.op==="macro" ? st.macro?.macroProperties?.[+a.macro-1]?.name :
           ["pgm","pvw","aux"].includes(a.op) ? st.inputs?.[a.input]?.longName : "") ||
           "ATEM\n" +
@@ -274,8 +281,8 @@ function app(ws, plugin, register) {
           red ||= a.op === "pgm";
         }
         if (a.op === "macro") {
-          const m = st.macro.macroPlayer;
-          live = !!(m?.isRunning && m.macroIndex === a.macro - 1);
+          const m = st.macro?.macroPlayer;
+          live ||= !!(m?.isRunning && m.macroIndex === a.macro - 1);
         }
         if (a.op === "dsk") votes.push(st.video.downstreamKeyers[idx]?.onAir);
         if (a.op === "aux") votes.push(st.video.auxilliaries[idx] === +a.input);
@@ -327,7 +334,10 @@ function app(ws, plugin, register) {
         );
       } else if (a.type === "visible") {
         title ||= a.picks?.[0]?.name || a.sources?.[0] || "소스";
-        votes.push(...(await eq.targets(a)).map((x) => x.enabled));
+        for(const item of await eq.targets(a)){
+          // Later steps may override the same source after a delay.
+          visibleItems.set(JSON.stringify([item.sceneName,item.sceneItemId]),{enabled:item.enabled,op:a.op});
+        }
       } else if (a.type === "mute") {
         title ||= a.source + "\nMUTE";
         votes.push(
@@ -342,6 +352,16 @@ function app(ws, plugin, register) {
         votes.push(!!r.scene && (!a.scene || r.scene === a.scene));
       } else {
         title ||= a.name || a.op || a.type;
+      }
+    }
+    if(visibleItems.size){
+      const items=[...visibleItems.values()];
+      const hasShow=items.some(x=>x.op==="show");
+      const visibility=items.map(x=>hasShow && x.op==="hide" ? !x.enabled : x.enabled);
+      votes.push(...visibility);
+      if(k.compound){
+        red=true;
+        if(visibility.every(Boolean))live=false;
       }
     }
     const on = votes.length && votes.every(Boolean),
@@ -461,6 +481,7 @@ function app(ws, plugin, register) {
       return eq.execute(eq.catalog.resolve(a), signal);
     });
     if (k) {
+      k.compound=plan.length>1;
       k.running = task;
       if(!k.offline)draw(c, k.label || fallback(s), 0, "#282f3b");
       k.errorUntil = 0;

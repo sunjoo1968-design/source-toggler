@@ -24,7 +24,7 @@ sealed class Editor : Form {
     Editor(){
         if(probe) folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"qa");
         Directory.CreateDirectory(folder);
-        Text="SJ-Controller Pro  ·  SunjooAn  v2.2.3";
+        Text="SJ-Controller Pro  ·  SunjooAn  v2.2.4";
         StartPosition=FormStartPosition.Manual;
         AutoScaleMode=AutoScaleMode.None;
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;

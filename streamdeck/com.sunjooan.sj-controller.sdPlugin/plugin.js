@@ -25274,7 +25274,8 @@ function app(ws, plugin, register) {
     const style = KeyLook.resolve(k.s);
     const alert = state === 2 || k.errorUntil > Date.now();
     const status = alert ? "#ff913b" : k.running ? "#48abff" : state === 1 || bg === "#008344" ? bg : null;
-    const fill = style.background || bg;
+    const compound = k.compound;
+    const fill = compound && k.running ? "#1455cc" : compound && (state === 1 || bg === "#bd580b") ? bg : style.background || bg;
     const cache = JSON.stringify([title, state, fill, thumb, status, style]);
     if (k.last === cache) return;
     k.last = cache;
@@ -25302,6 +25303,7 @@ function app(ws, plugin, register) {
   async function feedback(c, k, state, buses) {
     const s = k.s;
     const list = compile(s, p).flatMap((g) => g.list).map((a) => eq.catalog.resolve(a));
+    k.compound = list.length > 1;
     if (list.some((a) => a.type === "audio" && a.op === "preset")) {
       buses.router ||= audio({ op: "list" }).then(() => true, () => false);
       await buses.router;
@@ -25317,6 +25319,7 @@ function app(ws, plugin, register) {
     }
     if (!list.length) return draw(c, fallback(s), 0, "#282f3b");
     let title = s.title || "", votes = [], preview = false, red = false, live = false;
+    const visibleItems = /* @__PURE__ */ new Map();
     for (const a of list) {
       if (a.type === "camera") {
         assert(state, "Controller");
@@ -25344,7 +25347,7 @@ function app(ws, plugin, register) {
         const d = eq.devices.get(a.device || "1");
         if (!d?.online && p.offline === "skip") continue;
         assert(d?.online, "ATEM");
-        const st = d.atem.state, idx = +(a.bank || 1) - 1, me = st.video.mixEffects[idx];
+        const st = d.atem.state, idx = +(a.bank || 1) - 1, me = st.video?.mixEffects?.[idx];
         title ||= (a.op === "macro" ? st.macro?.macroProperties?.[+a.macro - 1]?.name : ["pgm", "pvw", "aux"].includes(a.op) ? st.inputs?.[a.input]?.longName : "") || "ATEM\n" + a.op.toUpperCase() + " " + (a.op === "macro" ? a.macro : a.input || "");
         if (["pgm", "pvw"].includes(a.op)) {
           votes.push(
@@ -25354,8 +25357,8 @@ function app(ws, plugin, register) {
           red ||= a.op === "pgm";
         }
         if (a.op === "macro") {
-          const m = st.macro.macroPlayer;
-          live = !!(m?.isRunning && m.macroIndex === a.macro - 1);
+          const m = st.macro?.macroPlayer;
+          live ||= !!(m?.isRunning && m.macroIndex === a.macro - 1);
         }
         if (a.op === "dsk") votes.push(st.video.downstreamKeyers[idx]?.onAir);
         if (a.op === "aux") votes.push(st.video.auxilliaries[idx] === +a.input);
@@ -25397,7 +25400,9 @@ function app(ws, plugin, register) {
         );
       } else if (a.type === "visible") {
         title ||= a.picks?.[0]?.name || a.sources?.[0] || "\uC18C\uC2A4";
-        votes.push(...(await eq.targets(a)).map((x) => x.enabled));
+        for (const item of await eq.targets(a)) {
+          visibleItems.set(JSON.stringify([item.sceneName, item.sceneItemId]), { enabled: item.enabled, op: a.op });
+        }
       } else if (a.type === "mute") {
         title ||= a.source + "\nMUTE";
         votes.push(
@@ -25412,6 +25417,16 @@ function app(ws, plugin, register) {
         votes.push(!!r.scene && (!a.scene || r.scene === a.scene));
       } else {
         title ||= a.name || a.op || a.type;
+      }
+    }
+    if (visibleItems.size) {
+      const items = [...visibleItems.values()];
+      const hasShow = items.some((x) => x.op === "show");
+      const visibility = items.map((x) => hasShow && x.op === "hide" ? !x.enabled : x.enabled);
+      votes.push(...visibility);
+      if (k.compound) {
+        red = true;
+        if (visibility.every(Boolean)) live = false;
       }
     }
     const on = votes.length && votes.every(Boolean), mismatch = votes.some(Boolean) && !on;
@@ -25496,6 +25511,7 @@ function app(ws, plugin, register) {
       return eq.execute(eq.catalog.resolve(a), signal);
     });
     if (k) {
+      k.compound = plan.length > 1;
       k.running = task;
       if (!k.offline) draw(c, k.label || fallback(s), 0, "#282f3b");
       k.errorUntil = 0;
