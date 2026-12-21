@@ -23,8 +23,8 @@ const entries = {
 Object.assign(manifest, {
   Name: "SJ-Controller Pro",
   Category: "SJ-Controller Pro",
-  Version: "2.2.1.0",
-  Description: "OBS 33 · ATEM · SunjooAn v2.2.1",
+  Version: "2.2.2.0",
+  Description: "OBS 33 · ATEM · SunjooAn v2.2.2",
   Actions: Object.entries(entries).map(([key, Name]) => ({
     ...base,
     VisibleInActionsList: key === "combo",

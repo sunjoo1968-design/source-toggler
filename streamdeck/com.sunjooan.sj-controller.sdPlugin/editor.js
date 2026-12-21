@@ -1114,7 +1114,7 @@ function render() {
     el("p", section, "현재 버튼과 장비 설정을 저장합니다. 암호는 제외합니다.");
     btn(section, "JSON 내보내기", () => {
       const a = el("a", section);
-      a.download = "SJ-Controller-Pro-2.2.1.json";
+      a.download = "SJ-Controller-Pro-2.2.2.json";
       a.href = URL.createObjectURL(
         new Blob([JSON.stringify({ version: 2, p, s }, null, 2)], {
           type: "application/json",
@@ -1158,7 +1158,7 @@ function render() {
     };
   }
   const foot = el("footer", root);
-  el("small", foot, "SunjooAn · v2.2.1");
+  el("small", foot, "SunjooAn · v2.2.2");
   el("span", foot, msg, "grow badge").id = "msg";
 
   btn(foot, "테스트", () => {

@@ -24271,6 +24271,7 @@ var require_control = __commonJS({
         this.connect();
       }
       connect() {
+        if (Date.now() < this.resumeAfter) return;
         if (this.p?.obsEnabled === false || this.obs || !this.p?.port) return;
         const ws = this.obs = new OBSWebSocket();
         for (const event of [
@@ -24298,20 +24299,27 @@ var require_control = __commonJS({
         ws.on("CurrentSceneCollectionChanging", () => {
           if (this.obs === ws) {
             this.finishTracking?.();
+            clearTimeout(this.resumeTimer);
             this.catalog.switching = true;
             this.catalog.collectionChanged();
           }
         });
         ws.on("CurrentSceneCollectionChanged", (e) => {
           if (this.obs !== ws) return;
-          this.catalog.switching = false;
+          clearTimeout(this.resumeTimer);
+          this.catalog.switching = true;
           this.catalog.collectionChanged(e.sceneCollectionName);
-          this.catalog.prepare().catch(() => {
-          });
+          this.resumeTimer = setTimeout(() => {
+            if (this.obs !== ws) return;
+            this.catalog.switching = false;
+            this.catalog.prepare().catch(() => {
+            });
+          }, 3e3);
         });
         const off = () => {
           if (this.obs === ws && ws.ready) this.lastError = "OBS \uC5F0\uACB0 \uB04A\uAE40";
           if (ws === this.obs) {
+            if (this.catalog.switching) this.resumeAfter = Date.now() + 3e3;
             this.obs = null;
             this.catalog.collectionChanged();
             this.catalog.switching = false;
@@ -24345,7 +24353,19 @@ var require_control = __commonJS({
       }
       call = (type, data) => {
         assert2(this.obs?.ready, "OBS WebSocket \uC5F0\uACB0 \uD655\uC778");
-        return limit(this.obs.call(type, data));
+        assert2(!this.catalog.switching, "\uC7A5\uBA74 \uBAA8\uC74C \uC804\uD658 \uC911");
+        const ws = this.obs, generation = this.catalog.generation;
+        const current = () => ws === this.obs && generation === this.catalog.generation && !this.catalog.switching;
+        if (type === "GetCurrentProgramScene" || type === "GetCurrentPreviewScene") {
+          const reads = ws.busReads ||= /* @__PURE__ */ new Map();
+          const key = generation + type;
+          if (!reads.has(key)) reads.set(key, limit(ws.call(type, data)).then((result) => {
+            assert2(current(), "\uC7A5\uBA74 \uBAA8\uC74C \uBCC0\uACBD");
+            return result;
+          }).finally(() => reads.delete(key)));
+          return reads.get(key);
+        }
+        return limit(ws.call(type, data));
       };
       async vendor(vendorName, requestType, requestData = {}) {
         const { responseData: d } = await this.call("CallVendorRequest", {
@@ -25212,7 +25232,7 @@ function app(ws, plugin, register) {
       target: 0
     });
   }
-  async function feedback(c, k, state) {
+  async function feedback(c, k, state, buses) {
     const s = k.s;
     const list = compile(s, p).flatMap((g) => g.list).map((a) => eq.catalog.resolve(a));
     let thumb;
@@ -25290,9 +25310,10 @@ function app(ws, plugin, register) {
           title = (s.title || a.source) + "\n" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
         votes.push(x.mediaState === "OBS_MEDIA_STATE_PLAYING");
       } else if (a.type === "scene") {
-        const r = await eq.call(
-          a.preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene"
-        );
+        const type = a.preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene";
+        if (!buses.has(type)) buses.set(type, eq.call(type));
+        const r = await buses.get(type);
+        if (eq.catalog.switching || buses.generation !== eq.catalog.generation) return;
         title ||= a.scene;
         red = !a.preview;
         preview = a.preview && r.currentPreviewSceneName === a.scene;
@@ -25329,6 +25350,8 @@ function app(ws, plugin, register) {
     );
   }
   async function poll() {
+    const buses = /* @__PURE__ */ new Map();
+    buses.generation = eq.catalog.generation;
     if (busy || !keys.size) return;
     busy = true;
     try {
@@ -25337,7 +25360,7 @@ function app(ws, plugin, register) {
       const state = !p.obsEnabled ? null : await ctrl({ action: "status" }).catch(() => null);
       await Promise.all(
         [...keys].map(
-          ([c, k]) => feedback(c, k, state).catch(
+          ([c, k]) => feedback(c, k, state, buses).catch(
             () => draw(c, k.label || fallback(k.s), 2, "#282f3b")
           )
         )

@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.1
+// SJ-Controller Pro · SunjooAn 2.2.2
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
 const { Equipment, audio, ctrl } = require("./control.cjs");
@@ -189,7 +189,7 @@ function app(ws, plugin, register) {
       target: 0,
     });
   }
-  async function feedback(c, k, state) {
+  async function feedback(c, k, state, buses) {
     const s = k.s;
     const list = compile(s, p)
       .flatMap((g) => g.list)
@@ -294,9 +294,10 @@ function app(ws, plugin, register) {
             String(left % 60).padStart(2, "0");
         votes.push(x.mediaState === "OBS_MEDIA_STATE_PLAYING");
       } else if (a.type === "scene") {
-        const r = await eq.call(
-          a.preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene",
-        );
+        const type = a.preview ? "GetCurrentPreviewScene" : "GetCurrentProgramScene";
+        if (!buses.has(type)) buses.set(type, eq.call(type));
+        const r = await buses.get(type);
+        if (eq.catalog.switching || buses.generation !== eq.catalog.generation) return;
         title ||= a.scene;
         red = !a.preview;
         preview = a.preview && r.currentPreviewSceneName === a.scene;
@@ -346,6 +347,8 @@ function app(ws, plugin, register) {
     );
   }
   async function poll() {
+    const buses = new Map();
+    buses.generation = eq.catalog.generation;
     if (busy || !keys.size) return;
     busy = true;
     try {
@@ -355,7 +358,7 @@ function app(ws, plugin, register) {
         : await ctrl({ action: "status" }).catch(() => null);
       await Promise.all(
         [...keys].map(([c, k]) =>
-          feedback(c, k, state).catch(() =>
+          feedback(c, k, state, buses).catch(() =>
             draw(c, k.label || fallback(k.s), 2, "#282f3b"),
           ),
         ),

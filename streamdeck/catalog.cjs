@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.1
+// SJ-Controller Pro · SunjooAn 2.2.2
 const fs = require("node:fs"),
   path = require("node:path");
 const cacheRoot =

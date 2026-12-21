@@ -89,6 +89,7 @@ class Equipment {
     this.connect();
   }
   connect() {
+    if (Date.now() < this.resumeAfter) return;
     if (this.p?.obsEnabled === false || this.obs || !this.p?.port) return;
     const ws = (this.obs = new OBSWebSocket());
 
@@ -118,20 +119,27 @@ class Equipment {
     ws.on("CurrentSceneCollectionChanging", () => {
       if (this.obs === ws) {
         this.finishTracking?.();
+        clearTimeout(this.resumeTimer);
         this.catalog.switching = true;
         this.catalog.collectionChanged();
       }
     });
     ws.on("CurrentSceneCollectionChanged", (e) => {
       if (this.obs !== ws) return;
-      this.catalog.switching = false;
+      clearTimeout(this.resumeTimer);
+      this.catalog.switching = true;
       this.catalog.collectionChanged(e.sceneCollectionName);
-      this.catalog.prepare().catch(() => {});
+      this.resumeTimer = setTimeout(() => {
+        if (this.obs !== ws) return;
+        this.catalog.switching = false;
+        this.catalog.prepare().catch(() => {});
+      }, 3000);
     });
     const off = () => {
       if (this.obs === ws && ws.ready) this.lastError = "OBS 연결 끊김";
 
       if (ws === this.obs) {
+        if (this.catalog.switching) this.resumeAfter = Date.now() + 3000;
         this.obs = null;
         this.catalog.collectionChanged();
         this.catalog.switching=false;
@@ -168,7 +176,20 @@ class Equipment {
   }
   call = (type, data) => {
     assert(this.obs?.ready, "OBS WebSocket 연결 확인");
-    return limit(this.obs.call(type, data));
+    assert(!this.catalog.switching, "장면 모음 전환 중");
+    const ws = this.obs, generation = this.catalog.generation;
+    const current = () => ws === this.obs && generation === this.catalog.generation && !this.catalog.switching;
+    if (type === "GetCurrentProgramScene" || type === "GetCurrentPreviewScene") {
+      // Share overlapping reads only. Never cache a previous bus across a cut.
+      const reads = ws.busReads ||= new Map();
+      const key = generation + type;
+      if (!reads.has(key)) reads.set(key, limit(ws.call(type, data)).then(result => {
+        assert(current(), "장면 모음 변경");
+        return result;
+      }).finally(() => reads.delete(key)));
+      return reads.get(key);
+    }
+    return limit(ws.call(type, data));
   };
   async vendor(vendorName, requestType, requestData = {}) {
     const { responseData: d } = await this.call("CallVendorRequest", {
