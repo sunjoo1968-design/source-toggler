@@ -1,8 +1,8 @@
 {
   "Name": "SJ-Controller Pro",
-  "Version": "2.2.2.0",
+  "Version": "2.2.3.0",
   "Author": "SunjooAn",
-  "Description": "OBS 33 · ATEM · SunjooAn v2.2.2",
+  "Description": "OBS 33 · ATEM · SunjooAn v2.2.3",
   "UUID": "com.sunjooan.sj-controller",
   "SDKVersion": 2,
   "CodePath": "plugin.js",

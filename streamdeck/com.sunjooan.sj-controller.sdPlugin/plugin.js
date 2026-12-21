@@ -25041,6 +25041,62 @@ var require_appearance = __commonJS({
   }
 });
 
+// disconnect.cjs
+var require_disconnect = __commonJS({
+  "disconnect.cjs"(exports2, module2) {
+    function fault(plan, eq, controller, policy, audioDown = false) {
+      const missing = /* @__PURE__ */ new Set();
+      let usable = 0, blocked = false;
+      for (const a of plan) {
+        if (a.type === "cancel") return null;
+        if (a.type === "atem") {
+          const id = a.device || "1";
+          if (!eq.devices.get(id)?.online) {
+            missing.add("ATEM " + id);
+            if (policy === "stop") blocked = true;
+            continue;
+          }
+        } else if (a.type === "camera") {
+          if (!controller) {
+            missing.add("OBS");
+            continue;
+          }
+        } else if (["audio", "mic"].includes(a.type)) {
+          if (audioDown) {
+            missing.add("OBS");
+            continue;
+          }
+        } else if (!eq.obs?.ready) {
+          missing.add("OBS");
+          if (["scene", "visible", "media", "mute", "transition"].includes(a.type)) blocked = true;
+          continue;
+        }
+        usable++;
+      }
+      if (!missing.size) return null;
+      const label = missing.size === 1 ? [...missing][0] : missing.has("OBS") ? "OBS + ATEM" : "ATEM";
+      return { label, partial: !blocked && usable > 0 };
+    }
+    var esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    function warning({ label, partial }, name) {
+      const color = partial ? "#ffbb29" : "#ff414f";
+      const mark = partial ? "M72 13V38 M72 49V50" : "M55 14L89 48 M89 14L55 48";
+      const title = Array.from(String(name).replace(/\s+/g, " ")).slice(0, 10).join("");
+      return [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144">',
+        '<rect x="3" y="3" width="138" height="138" rx="15" fill="#120d13" stroke="' + color + '" stroke-width="6"/>',
+        '<path d="' + mark + '" stroke="' + color + '" stroke-width="11" stroke-linecap="round"/>',
+        '<g text-anchor="middle" font-weight="bold" font-family="Segoe UI,Malgun Gothic,sans-serif">',
+        '<text x="72" y="77" fill="white" font-size="' + (label.length > 7 ? 19 : 24) + '">' + esc(label) + "</text>",
+        '<rect x="6" y="83" width="132" height="30" fill="' + color + '"/>',
+        '<text x="72" y="106" fill="#100e14" font-size="22">' + (partial ? "\uC77C\uBD80 \uB04A\uAE40" : "\uC5F0\uACB0 \uB04A\uAE40") + "</text>",
+        '<text x="72" y="133" fill="white" font-size="' + (title.length > 7 ? 12 : 16) + '">' + esc(title) + "</text></g></svg>"
+      ].join("");
+    }
+    module2.exports = { fault, warning };
+  }
+});
+
 // editor-server.cjs
 var require_editor_server = __commonJS({
   "editor-server.cjs"(exports2, module2) {
@@ -25200,6 +25256,17 @@ function app(ws, plugin, register) {
     const a = s.steps?.[0] || {};
     return s.title || a.name || a.scene || a.source || a.type || "CAM";
   }
+  const { fault, warning } = require_disconnect();
+  function disconnected(c, k, problem) {
+    if (keys.get(c) !== k) return;
+    const svg = warning(problem, k.label || fallback(k.s));
+    k.offline = true;
+    if (k.last === svg) return;
+    k.last = svg;
+    send("setState", c, { state: 2 });
+    send("setTitle", c, { title: "", target: 0 });
+    send("setImage", c, { image: "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64"), target: 0 });
+  }
   function draw(c, title, state, bg, thumb) {
     const k = keys.get(c);
     if (!k) return;
@@ -25235,6 +25302,14 @@ function app(ws, plugin, register) {
   async function feedback(c, k, state, buses) {
     const s = k.s;
     const list = compile(s, p).flatMap((g) => g.list).map((a) => eq.catalog.resolve(a));
+    if (list.some((a) => a.type === "audio" && a.op === "preset")) {
+      buses.router ||= audio({ op: "list" }).then(() => true, () => false);
+      await buses.router;
+      if (keys.get(c) !== k) return;
+    }
+    const problem = fault(list, eq, state, p.offline, buses.router ? !await buses.router : false);
+    if (problem) return disconnected(c, k, problem);
+    k.offline = false;
     let thumb;
     if (eq.obs?.ready && eq.catalog.data.time && !eq.catalog.dirty) {
       const issues = eq.catalog.check({ steps: list.filter((a) => ["scene", "visible", "mute", "media", "transition"].includes(a.type)) });
@@ -25360,9 +25435,18 @@ function app(ws, plugin, register) {
       const state = !p.obsEnabled ? null : await ctrl({ action: "status" }).catch(() => null);
       await Promise.all(
         [...keys].map(
-          ([c, k]) => feedback(c, k, state, buses).catch(
-            () => draw(c, k.label || fallback(k.s), 2, "#282f3b")
-          )
+          ([c, k]) => feedback(c, k, state, buses).catch((err) => {
+            if (keys.get(c) !== k) return;
+            const problem = fault(
+              compileSafe(k.s, p),
+              eq,
+              state,
+              p.offline,
+              /AudioRouter|연결 종료|응답 없음/.test(err.message)
+            );
+            if (problem) return disconnected(c, k, problem);
+            draw(c, k.label || fallback(k.s), 2, "#282f3b");
+          })
         )
       );
     } finally {
@@ -25413,7 +25497,7 @@ function app(ws, plugin, register) {
     });
     if (k) {
       k.running = task;
-      draw(c, k.label || fallback(s), 0, "#282f3b");
+      if (!k.offline) draw(c, k.label || fallback(s), 0, "#282f3b");
       k.errorUntil = 0;
     }
     try {

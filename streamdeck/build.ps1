@@ -1,4 +1,4 @@
-# SJ-Controller Pro · SunjooAn 2.2.2
+# SJ-Controller Pro · SunjooAn 2.2.3
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -17,6 +17,8 @@ try {
  if($LASTEXITCODE){throw 'catalog test'}
  node regression.cjs
  if($LASTEXITCODE){throw 'regression'}
+ node disconnect-test.cjs
+ if($LASTEXITCODE){throw 'offline feedback'}
  node verify.cjs
  if($LASTEXITCODE){throw 'integration'}
  ./node_modules/.bin/streamdeck pack $id -o . --force

@@ -8,7 +8,7 @@
     "ws": "8.23.3"
   },
   "name": "sj-controller-pro",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "private": true,
   "devDependencies": {
     "jsdom": "^26.1.0",

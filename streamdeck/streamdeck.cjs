@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.2
+// SJ-Controller Pro · SunjooAn 2.2.3
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
 const { Equipment, audio, ctrl } = require("./control.cjs");
@@ -115,6 +115,17 @@ function app(ws, plugin, register) {
     const a = s.steps?.[0] || {};
     return s.title || a.name || a.scene || a.source || a.type || "CAM";
   }
+  const {fault,warning}=require("./disconnect.cjs");
+  function disconnected(c,k,problem){
+    if(keys.get(c)!==k)return;
+    const svg=warning(problem,k.label||fallback(k.s));
+    k.offline=true;
+    if(k.last===svg)return;
+    k.last=svg;
+    send("setState",c,{state:2});
+    send("setTitle",c,{title:"",target:0});
+    send("setImage",c,{image:"data:image/svg+xml;base64,"+Buffer.from(svg).toString("base64"),target:0});
+  }
   function draw(c, title, state, bg, thumb) {
     const k = keys.get(c);
     if (!k) return;
@@ -194,6 +205,14 @@ function app(ws, plugin, register) {
     const list = compile(s, p)
       .flatMap((g) => g.list)
       .map((a) => eq.catalog.resolve(a));
+    if(list.some(a=>a.type==="audio" && a.op==="preset")){
+      buses.router ||= audio({op:"list"}).then(()=>true,()=>false);
+      await buses.router;
+      if(keys.get(c)!==k)return;
+    }
+    const problem=fault(list,eq,state,p.offline,buses.router ? !(await buses.router) : false);
+    if(problem)return disconnected(c,k,problem);
+    k.offline=false;
     let thumb;
     if(eq.obs?.ready && eq.catalog.data.time && !eq.catalog.dirty){
       const issues=eq.catalog.check({steps:list.filter(a=>["scene","visible","mute","media","transition"].includes(a.type))});
@@ -358,9 +377,13 @@ function app(ws, plugin, register) {
         : await ctrl({ action: "status" }).catch(() => null);
       await Promise.all(
         [...keys].map(([c, k]) =>
-          feedback(c, k, state, buses).catch(() =>
-            draw(c, k.label || fallback(k.s), 2, "#282f3b"),
-          ),
+          feedback(c, k, state, buses).catch((err) => {
+            if(keys.get(c)!==k)return;
+            const problem=fault(compileSafe(k.s,p),eq,state,p.offline,
+              /AudioRouter|연결 종료|응답 없음/.test(err.message));
+            if(problem)return disconnected(c,k,problem);
+            draw(c, k.label || fallback(k.s), 2, "#282f3b");
+          }),
         ),
       );
     } finally {
@@ -439,7 +462,7 @@ function app(ws, plugin, register) {
     });
     if (k) {
       k.running = task;
-      draw(c, k.label || fallback(s), 0, "#282f3b");
+      if(!k.offline)draw(c, k.label || fallback(s), 0, "#282f3b");
       k.errorUntil = 0;
     }
     try {
