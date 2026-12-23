@@ -23599,7 +23599,6 @@ var require_engine = __commonJS({
       "visible",
       "transition",
       "mic",
-      "audio",
       "live",
       "dsk",
       "media",
@@ -23631,7 +23630,7 @@ var require_engine = __commonJS({
     function actions2(s, p) {
       const list = s.steps || [legacy2(s)];
       return list.filter(
-        (x) => x.enabled !== false && x.type !== "mode" && (!x.when || ["obs", "atem", "both"].includes(x.when) && x.when === p.mode)
+        (x) => x.enabled !== false && x.type !== "mode" && x.type !== "audio" && (!x.when || ["obs", "atem", "both"].includes(x.when) && x.when === p.mode)
       ).flatMap((x) => {
         if (p.obsEnabled === false && !["atem", "wait", "cancel"].includes(x.type))
           return [];
@@ -23640,6 +23639,7 @@ var require_engine = __commonJS({
           p.maps?.find((m) => m.id === x.mapId),
           "\uB9E4\uD551 \uC5C6\uC74C"
         ) : x;
+        if (a.type === "audio") return [];
         return a.type === "camera" && a.link ? [
           { ...a, confirm: x.confirm },
           {
@@ -24188,7 +24188,7 @@ var require_catalog = __commonJS({
         for (const [k, rows] of fields(d, a)) {
           const ref = a.refs?.[k];
           if (ref && ref.name === a[k]) {
-            if (k === "source" && ["audio", "mute", "mic"].includes(a.type) && d.collection && !rows?.some((r) => r.id === ref.id)) {
+            if (k === "source" && ["mute", "mic"].includes(a.type) && d.collection && !rows?.some((r) => r.id === ref.id)) {
               const hit = match(rows || [], ref);
               if (hit) {
                 b[k] = hit.name;
@@ -24243,9 +24243,9 @@ var require_catalog = __commonJS({
             }
             if (a.type === "media" && a.onlyCue && !byName(d.media, a.source)?.cue?.enabled)
               issues.push("Media Cue \uD544\uD130 \uD655\uC778");
-            if (a.type === "dsk" && (!d.dsk || a.op !== "clear" && !d.keyers.includes(a.name)))
-              issues.push("DSK \xB7 " + a.name);
-            if (["media", "mic", "audio", "mute"].includes(a.type) && !a.source && a.op !== "preset")
+            if (a.type === "dsk" && (!d.dsk || (["toggle", "on"].includes(a.op) ? !d.dsk.some((k) => k.scenes.includes(a.scene)) : a.op !== "clear" && !d.keyers.includes(a.name))))
+              issues.push("DSK \xB7 " + (a.scene || a.name));
+            if (["media", "mic", "mute"].includes(a.type) && !a.source && a.op !== "preset")
               issues.push("\uC785\uB825 \uBBF8\uC9C0\uC815");
             if (a.type === "scene" && !a.scene) issues.push("\uC7A5\uBA74 \uBBF8\uC9C0\uC815");
             if (a.type === "live" && a.hotkey && !d.hotkeys?.includes(a.hotkey))
@@ -24281,11 +24281,24 @@ var require_catalog = __commonJS({
       if (a.type === "transition") list.push(["name", d.transitions]);
       if (a.type === "dsk" && a.op === "effect")
         list.push(["effect", d.transitions]);
-      if (["mic", "audio", "mute", "media", "live"].includes(a.type) && a.op !== "preset")
+      if (["mic", "mute", "media", "live"].includes(a.type) && a.op !== "preset")
         list.push(["source", a.type === "media" ? d.media : d.inputRows]);
       return list;
     }
     module2.exports = { Catalog, nodes, quickBindings };
+  }
+});
+
+// dsk.cjs
+var require_dsk = __commonJS({
+  "dsk.cjs"(exports2, module2) {
+    function overlayChannel(data, action) {
+      const view = action.view || "";
+      const channels = data?.[view ? view + "_downstream_keyers" : "downstream_keyers"] || data?.downstream_keyers || [];
+      const matches = channels.filter((k) => k.name && k.scenes?.some((s) => s.name === action.scene));
+      return matches.find((k) => k.scene === action.scene) || matches[0];
+    }
+    module2.exports = { overlayChannel };
   }
 });
 
@@ -24843,8 +24856,6 @@ var require_control = __commonJS({
             return this.atem(a, signal);
           case "mic":
             return audio2({ source: a.source, op: "mic", mode: a.mode || "toggle" });
-          case "audio":
-            return audio2(a);
           case "transition":
             return this.quick(a, signal);
           case "scene":
@@ -24868,12 +24879,12 @@ var require_control = __commonJS({
               { inputName, inputMuted: a.op === "on" }
             );
           case "media": {
-            if (a.op === "TOGGLE") {
+            if (a.op === "TOGGLE" || a.op === "PLAY_STOP") {
               const x = await this.call("GetMediaInputStatus", { inputName });
               signal.throwIfAborted();
               return this.call("TriggerMediaInputAction", {
                 inputName,
-                mediaAction: "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_" + (x.mediaState === "OBS_MEDIA_STATE_PLAYING" ? "PAUSE" : x.mediaState === "OBS_MEDIA_STATE_PAUSED" ? "PLAY" : "RESTART")
+                mediaAction: "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_" + (x.mediaState === "OBS_MEDIA_STATE_PLAYING" ? a.op === "PLAY_STOP" ? "STOP" : "PAUSE" : x.mediaState === "OBS_MEDIA_STATE_PAUSED" ? "PLAY" : "RESTART")
               });
             }
             if (a.op === "loop") {
@@ -24910,6 +24921,14 @@ var require_control = __commonJS({
             });
           }
           case "dsk": {
+            if (["toggle", "on"].includes(a.op)) {
+              assert2(a.scene, "DSK \uC7A5\uBA74 \uC120\uD0DD");
+              const list = await this.vendor("downstream-keyer", "get_downstream_keyers", { view_name: a.view || "" });
+              signal.throwIfAborted();
+              const target = require_dsk().overlayChannel(list, a);
+              assert2(target, "DSK \uC624\uBC84\uB808\uC774 \uC5C6\uC74C \xB7 " + a.scene);
+              a = { ...a, name: target.name };
+            }
             const req = (op, opts = {}) => this.vendor("downstream-keyer", op, {
               dsk_name: a.name,
               view_name: a.view || "",
@@ -25375,7 +25394,7 @@ function app(ws, plugin, register) {
   };
   function fallback(s) {
     const a = s.steps?.[0] || {};
-    return s.title || a.name || a.scene || a.source || a.type || "CAM";
+    return s.title || a.type === "dsk" && a.scene || a.name || a.scene || a.source || a.type || "CAM";
   }
   const { fault, warning } = require_disconnect();
   function disconnected(c, k, problem) {
@@ -25426,14 +25445,8 @@ function app(ws, plugin, register) {
     const s = k.s;
     const list = compile(s, p).flatMap((g) => g.list).map((a) => eq.catalog.resolve(a));
     k.compound = list.length > 1;
-    if (list.some((a) => a.type === "audio" && a.op === "preset")) {
-      buses.router ||= audio({ op: "list" }).then(() => true, () => false);
-      await buses.router;
-      if (keys.get(c) !== k) return;
-    }
-    const audioDown = list.some((a) => a.type === "audio" && a.op === "preset") && !await buses.router;
     if (keys.get(c) !== k || k.cycle !== buses.id) return;
-    const problem = fault(list, eq, state, p.offline, audioDown);
+    const problem = fault(list, eq, state, p.offline, false);
     if (problem) return disconnected(c, k, problem);
     k.offline = false;
     let thumb;
@@ -25486,7 +25499,7 @@ function app(ws, plugin, register) {
         }
         if (a.op === "dsk") votes.push(st.video.downstreamKeyers[idx]?.onAir);
         if (a.op === "aux") votes.push(st.video.auxilliaries[idx] === +a.input);
-      } else if (["mic", "audio"].includes(a.type) && a.op !== "preset") {
+      } else if (a.type === "mic") {
         const r = await audio({
           op: "status",
           source: a.source,
@@ -25497,7 +25510,6 @@ function app(ws, plugin, register) {
           preview = r.mode === "SJ";
           votes.push(preview || r.mode === "OBS");
         } else title ||= a.source + "\n" + r.level + "%";
-        if (a.type !== "mic") votes.push(r.mode === "SJ");
       } else if (a.type === "cancel") title ||= "\uB300\uAE30 \uCDE8\uC18C";
       else if (a.type === "media") {
         const x = await read("GetMediaInputStatus", { inputName: a.source });
@@ -25531,6 +25543,12 @@ function app(ws, plugin, register) {
         votes.push(
           (await read("GetInputMute", { inputName: a.source })).inputMuted
         );
+      } else if (a.type === "dsk" && ["toggle", "on"].includes(a.op)) {
+        const view = a.view || "";
+        const data = await shared(buses, "dsk-list:" + view, () => eq.vendor("downstream-keyer", "get_downstream_keyers", { view_name: view }));
+        const target = require_dsk().overlayChannel(data, a);
+        title ||= a.scene;
+        votes.push(!!target && target.scene === a.scene);
       } else if (a.type === "dsk" && a.name) {
         title ||= a.name;
         const data = { dsk_name: a.name, view_name: a.view || "" };
@@ -25682,6 +25700,10 @@ function app(ws, plugin, register) {
       if (["willAppear", "didReceiveSettings"].includes(event)) {
         const s = v.settings || {};
         if (!s.steps && action !== uuid + ".switch") s.steps = [];
+        if (s.steps?.some((x) => x.type === "audio")) {
+          s.steps = s.steps.filter((x) => x.type !== "audio");
+          send("setSettings", c, s);
+        }
         keys.set(c, { s });
         poll();
       }
@@ -25762,9 +25784,7 @@ function app(ws, plugin, register) {
                         );
                     }
                 }
-                if (["mic", "audio"].includes(x.type) && x.op === "preset" && !status.audio?.presets?.includes(x.name))
-                  errors.push("\uD504\uB9AC\uC14B \uD655\uC778");
-                if (["mic", "audio"].includes(x.type) && !status.audio)
+                if (x.type === "mic" && !status.audio)
                   errors.push("Router \uC5F0\uACB0 \uD655\uC778");
               }
               return {

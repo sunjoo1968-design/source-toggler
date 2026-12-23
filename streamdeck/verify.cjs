@@ -23,7 +23,7 @@ async function tests() {
   const p = { mode: "both" };
   assert.deepEqual(
     compile(s, p).map((g) => g.list.length),
-    [3, 3],
+    [3, 2],
   );
   assert.deepEqual(
     commands(camera).map((x) => x.camera),
@@ -78,10 +78,18 @@ async function tests() {
     );
     assert.equal(total, repeat === "queue" ? 2 : 1);
   }
+  const media = new Equipment();
+  for (const [state,expected] of [["PLAYING","STOP"],["PAUSED","PLAY"],["STOPPED","RESTART"],["ENDED","RESTART"]]) {
+    media.call=async(op,d)=>op==="GetMediaInputStatus"?{mediaState:"OBS_MEDIA_STATE_"+state}:d.mediaAction;
+    assert.equal(await media.execute({type:"media",source:"video",op:"PLAY_STOP"},signal),"OBS_WEBSOCKET_MEDIA_INPUT_ACTION_"+expected);
+  }
+  assert.equal(compile({steps:[{type:"audio"}]},p)[0].list.length,0);
+  console.log("PASS media play/stop and retired audio");
   const eq = new Equipment(),
     log = [];
   eq.call = async (op, d) => {
     log.push([op, d]);
+    if (d?.requestType === "get_downstream_keyers") return {responseData:{downstream_keyers:[{name:"DSK 2",scenes:[{name:"자막"}]}]}};
     return {
       sceneItems: [
         { sourceName: "테스트", sceneItemId: 4, sceneItemEnabled: false },
@@ -118,9 +126,12 @@ async function tests() {
   );
   assert.equal(log.at(-1)[1].requestType, "dsk_select_scene");
   assert.equal(log.at(-2)[1].requestData.transition_type, "show");
+  assert.equal(log.at(-1)[1].requestData.dsk_name,"DSK 2");
+  assert.equal(log.at(-2)[1].requestData.dsk_name,"DSK 2");
   let current = "";
   eq.vendor = async (_, op, data) => {
     log.push([op, data]);
+    if (op === "get_downstream_keyers") return {downstream_keyers:[{name:"B", scenes:[{name:"자막"}]}]};
     if (op === "dsk_get_scene") return { scene: current };
     if (op === "dsk_select_scene") current = data.scene;
   };
@@ -142,7 +153,10 @@ async function tests() {
       ["hide", "페이드", 80],
     ],
   );
-  console.log("PASS DSK toggle, fade in/out, rapid press queue");
+  assert(log.filter(([op])=>op==="dsk_select_scene").every(([,d])=>d.dsk_name==="B"));
+  await assert.rejects(eq.execute({...toggle,scene:"없는 자막"},signal),/오버레이 없음/);
+  assert.equal(toggle.name,"A");
+  console.log("PASS DSK channel move, missing overlay, fade in/out, rapid press queue");
   console.log("PASS engine, modes, queue, cancellation, actions");
 }
 async function packageTest() {
@@ -257,7 +271,8 @@ async function packageTest() {
         { type: "atem", op: "pgm", bank: 1, input: 2 },
       ],
     };
-    emit("willAppear", { settings });
+    emit("willAppear", {settings:{...settings,steps:[{type:"audio"}, ...settings.steps]}});
+    await check(()=>responses.some(r=>r.event==="setSettings" && r.payload.steps.length===2 && r.payload.steps.every(a=>a.type==="atem")));
     emit("keyDown", { settings });
     await check(
       () =>

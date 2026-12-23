@@ -19,7 +19,6 @@ const types = [
   "visible",
   "transition",
   "mic",
-  "audio",
   "live",
   "dsk",
   "media",
@@ -55,7 +54,7 @@ function actions(s, p) {
     .filter(
       (x) =>
         x.enabled !== false &&
-        x.type !== "mode" &&
+        x.type !== "mode" && x.type !== "audio" &&
         (!x.when ||
           (["obs", "atem", "both"].includes(x.when) && x.when === p.mode)),
     )
@@ -72,6 +71,7 @@ function actions(s, p) {
             "매핑 없음",
           )
         : x;
+      if (a.type === "audio") return [];
       return a.type === "camera" && a.link
         ? [
             { ...a, confirm: x.confirm },

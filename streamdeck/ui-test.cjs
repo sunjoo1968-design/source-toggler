@@ -75,5 +75,18 @@ const grip=document.querySelector(".grip");grip.ondragstart({dataTransfer:{setDa
 document.querySelectorAll("article")[1].ondrop({preventDefault(){},stopPropagation(){}})
 if(s.steps[0].type!=="wait")throw Error("reorder")
 console.log("PASS action copy, selection, cross-key append, drag reorder")
+st={dsk:[{name:"DSK 1",scenes:["자막A"]},{name:"DSK 2",scenes:["자막B","자막A"]}]}
+s={steps:[{type:"audio",op:"toggle"},{...fresh("dsk"),scene:"자막B"}]}
+render()
+if(s.steps.length!==1||s.steps[0].type!=="dsk"||root.textContent.includes("오디오 라우터"))throw Error("retire audio")
+if(document.querySelector("article").textContent.includes("채널"))throw Error("channel")
+document.querySelector("article .choose").click()
+const text=document.querySelector(".choices").textContent
+if(!text.includes("자막B")||text.split("자막A").length!==2)throw Error("combined DSK list: "+text)
+closePicker()
+s={steps:[fresh("media")]};render()
+const ops=Array.from(document.querySelectorAll("article select")).find(x=>x.querySelector("option[value=PLAY_STOP]"))
+if(!ops||ops.options[0].text!=="재생 / 정지"||ops.options[1].value!=="TOGGLE"||ops.value!=="PLAY_STOP")throw Error("play stop")
+console.log("PASS combined DSK, retired audio, media order")
 `,
 );

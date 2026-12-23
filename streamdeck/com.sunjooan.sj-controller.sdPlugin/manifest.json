@@ -1,8 +1,8 @@
 {
   "Name": "SJ-Controller Pro",
-  "Version": "2.2.5.0",
+  "Version": "2.2.6.0",
   "Author": "SunjooAn",
-  "Description": "OBS 33 · ATEM · SunjooAn v2.2.5",
+  "Description": "OBS 33 · ATEM · SunjooAn v2.2.6",
   "UUID": "com.sunjooan.sj-controller",
   "SDKVersion": 2,
   "CodePath": "plugin.js",
@@ -84,35 +84,6 @@
       "UUID": "com.sunjooan.sj-controller.mic",
       "Name": "외부 마이크 전환",
       "Tooltip": "외부 마이크 전환",
-      "Icon": "category",
-      "Controllers": [
-        "Keypad"
-      ],
-      "PropertyInspectorPath": "compact.html",
-      "DisableAutomaticStates": true,
-      "States": [
-        {
-          "Image": "idle",
-          "TitleAlignment": "middle",
-          "FontSize": 12
-        },
-        {
-          "Image": "live",
-          "TitleAlignment": "middle",
-          "FontSize": 12
-        },
-        {
-          "Image": "warn",
-          "TitleAlignment": "middle",
-          "FontSize": 12
-        }
-      ],
-      "VisibleInActionsList": false
-    },
-    {
-      "UUID": "com.sunjooan.sj-controller.audio",
-      "Name": "오디오 라우터",
-      "Tooltip": "오디오 라우터",
       "Icon": "category",
       "Controllers": [
         "Keypad"

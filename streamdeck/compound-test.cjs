@@ -48,5 +48,20 @@ async function run(){
  eq.obs.ready=false;await refresh();assert.match(frames.at(-1),/연결 끊김/);
  eq.obs.ready=true;await refresh();assert.equal(fill(),"#d7212d");
  console.log("PASS macro, wait, OBS show, external hide/show, loss and recovery");
+ let channel="DSK 1",scene="";
+ eq.vendor=async(_,op,data)=>{
+  if(op==="get_downstream_keyers")return {downstream_keyers:[{name:channel,scenes:[{name:"CG"}],scene}]};
+  assert.equal(data.dsk_name,channel);
+  if(op==="dsk_get_scene")return {scene};
+  assert.equal(op,"dsk_select_scene");scene=data.scene;
+ };
+ const dsk={steps:[{type:"dsk",name:"DSK 1",scene:"CG",op:"toggle",fade:false}]};
+ await emit("didReceiveSettings",dsk);await refresh();await refresh();
+ assert.equal(fill(),"#282f3b");
+ channel="DSK 2";await emit("keyDown",dsk);await refresh();await refresh();
+ assert.equal(scene,"CG");assert.equal(fill(),"#1455cc");
+ channel="DSK 3";await emit("keyDown",dsk);await refresh();await refresh();
+ assert.equal(scene,"");assert.equal(fill(),"#282f3b");
+ console.log("PASS DSK move 1 to 2 to 3 and button feedback");
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

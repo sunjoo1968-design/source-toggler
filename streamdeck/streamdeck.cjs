@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.5
+// SJ-Controller Pro · SunjooAn 2.2.6
 const {shared}=require("./feedback.cjs");
 const WebSocket = require("ws");
 const { execFileSync } = require("node:child_process");
@@ -114,7 +114,7 @@ function app(ws, plugin, register) {
   };
   function fallback(s) {
     const a = s.steps?.[0] || {};
-    return s.title || a.name || a.scene || a.source || a.type || "CAM";
+    return s.title || (a.type === "dsk" && a.scene) || a.name || a.scene || a.source || a.type || "CAM";
   }
   const {fault,warning}=require("./disconnect.cjs");
   function disconnected(c,k,problem){
@@ -214,14 +214,8 @@ function app(ws, plugin, register) {
       .flatMap((g) => g.list)
       .map((a) => eq.catalog.resolve(a));
     k.compound=list.length>1;
-    if(list.some(a=>a.type==="audio" && a.op==="preset")){
-      buses.router ||= audio({op:"list"}).then(()=>true,()=>false);
-      await buses.router;
-      if(keys.get(c)!==k)return;
-    }
-    const audioDown=list.some(a=>a.type==="audio"&&a.op==="preset") && !(await buses.router);
     if(keys.get(c)!==k||k.cycle!==buses.id)return;
-    const problem=fault(list,eq,state,p.offline,audioDown);
+    const problem=fault(list,eq,state,p.offline,false);
     if(problem)return disconnected(c,k,problem);
     k.offline=false;
     let thumb;
@@ -291,7 +285,7 @@ function app(ws, plugin, register) {
         }
         if (a.op === "dsk") votes.push(st.video.downstreamKeyers[idx]?.onAir);
         if (a.op === "aux") votes.push(st.video.auxilliaries[idx] === +a.input);
-      } else if (["mic", "audio"].includes(a.type) && a.op !== "preset") {
+      } else if (a.type === "mic") {
         const r = await audio({
           op: "status",
           source: a.source,
@@ -302,7 +296,7 @@ function app(ws, plugin, register) {
           preview = r.mode === "SJ";
           votes.push(preview || r.mode === "OBS");
         } else title ||= a.source + "\n" + r.level + "%";
-        if (a.type !== "mic") votes.push(r.mode === "SJ");
+
       } else if (a.type === "cancel") title ||= "대기 취소";
       else if (a.type === "media") {
         const x = await read("GetMediaInputStatus", { inputName: a.source });
@@ -346,6 +340,13 @@ function app(ws, plugin, register) {
         votes.push(
           (await read("GetInputMute", { inputName: a.source })).inputMuted,
         );
+      } else if (a.type === "dsk" && ["toggle", "on"].includes(a.op)) {
+        const view = a.view || "";
+        const data = await shared(buses, "dsk-list:"+view, () =>
+          eq.vendor("downstream-keyer", "get_downstream_keyers", {view_name:view}));
+        const target = require("./dsk.cjs").overlayChannel(data, a);
+        title ||= a.scene;
+        votes.push(!!target && target.scene === a.scene);
       } else if (a.type === "dsk" && a.name) {
         title ||= a.name;
         const data={dsk_name:a.name,view_name:a.view||""};
@@ -538,6 +539,10 @@ function app(ws, plugin, register) {
       if (["willAppear", "didReceiveSettings"].includes(event)) {
         const s = v.settings || {};
         if (!s.steps && action !== uuid + ".switch") s.steps = [];
+        if (s.steps?.some(x => x.type === "audio")) {
+          s.steps = s.steps.filter(x => x.type !== "audio");
+          send("setSettings", c, s);
+        }
         keys.set(c, { s });
         poll();
       }
@@ -629,13 +634,8 @@ function app(ws, plugin, register) {
                               );
                           }
                       }
-                      if (
-                        ["mic", "audio"].includes(x.type) &&
-                        x.op === "preset" &&
-                        !status.audio?.presets?.includes(x.name)
-                      )
-                        errors.push("프리셋 확인");
-                      if (["mic", "audio"].includes(x.type) && !status.audio)
+
+                      if (x.type === "mic" && !status.audio)
                         errors.push("Router 연결 확인");
                     }
                     return {

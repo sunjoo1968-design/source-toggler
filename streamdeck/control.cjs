@@ -618,8 +618,6 @@ class Equipment {
         return this.atem(a, signal);
       case "mic":
         return audio({ source: a.source, op: "mic", mode: a.mode || "toggle" });
-      case "audio":
-        return audio(a);
       case "transition":
         return this.quick(a, signal);
       case "scene":
@@ -643,7 +641,7 @@ class Equipment {
           { inputName, inputMuted: a.op === "on" },
         );
       case "media": {
-        if (a.op === "TOGGLE") {
+        if (a.op === "TOGGLE" || a.op === "PLAY_STOP") {
           const x = await this.call("GetMediaInputStatus", { inputName });
           signal.throwIfAborted();
           return this.call("TriggerMediaInputAction", {
@@ -651,7 +649,7 @@ class Equipment {
             mediaAction:
               "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_" +
               (x.mediaState === "OBS_MEDIA_STATE_PLAYING"
-                ? "PAUSE"
+                ? (a.op === "PLAY_STOP" ? "STOP" : "PAUSE")
                 : x.mediaState === "OBS_MEDIA_STATE_PAUSED"
                   ? "PLAY"
                   : "RESTART"),
@@ -691,6 +689,14 @@ class Equipment {
         });
       }
       case "dsk": {
+        if (["toggle", "on"].includes(a.op)) {
+          assert(a.scene, "DSK 장면 선택");
+          const list = await this.vendor("downstream-keyer", "get_downstream_keyers", { view_name: a.view || "" });
+          signal.throwIfAborted();
+          const target = require("./dsk.cjs").overlayChannel(list, a);
+          assert(target, "DSK 오버레이 없음 · " + a.scene);
+          a = { ...a, name: target.name };
+        }
         const req = (op, opts = {}) =>
           this.vendor("downstream-keyer", op, {
             dsk_name: a.name,

@@ -1,4 +1,4 @@
-// SJ-Controller Pro · SunjooAn 2.2.5
+// SJ-Controller Pro · SunjooAn 2.2.6
 const fs = require("node:fs"),
   path = require("node:path");
 const cacheRoot =
@@ -516,7 +516,7 @@ class Catalog {
       if (ref && ref.name === a[k]) {
         if (
           k === "source" &&
-          ["audio", "mute", "mic"].includes(a.type) &&
+          ["mute", "mic"].includes(a.type) &&
           d.collection &&
           !rows?.some((r) => r.id === ref.id)
         ) {
@@ -591,11 +591,13 @@ class Catalog {
           issues.push("Media Cue 필터 확인");
         if (
           a.type === "dsk" &&
-          (!d.dsk || (a.op !== "clear" && !d.keyers.includes(a.name)))
+          (!d.dsk || (["toggle", "on"].includes(a.op)
+            ? !d.dsk.some(k => k.scenes.includes(a.scene))
+            : a.op !== "clear" && !d.keyers.includes(a.name)))
         )
-          issues.push("DSK · " + a.name);
+          issues.push("DSK · " + (a.scene || a.name));
         if (
-          ["media", "mic", "audio", "mute"].includes(a.type) &&
+          ["media", "mic", "mute"].includes(a.type) &&
           !a.source &&
           a.op !== "preset"
         )
@@ -647,7 +649,7 @@ function fields(d, a) {
   if (a.type === "dsk" && a.op === "effect")
     list.push(["effect", d.transitions]);
   if (
-    ["mic", "audio", "mute", "media", "live"].includes(a.type) &&
+    ["mic", "mute", "media", "live"].includes(a.type) &&
     a.op !== "preset"
   )
     list.push(["source", a.type === "media" ? d.media : d.inputRows]);

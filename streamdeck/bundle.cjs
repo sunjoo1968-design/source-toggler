@@ -8,7 +8,6 @@ const entries = {
   switch: "OBS 카메라 · ATEM 연동",
   combo: "버튼 설정",
   mic: "외부 마이크 전환",
-  audio: "오디오 라우터",
   live: "LiveCG",
   dsk: "SJ-DSK",
   transition: "OBS 빠른 전환",
@@ -23,8 +22,8 @@ const entries = {
 Object.assign(manifest, {
   Name: "SJ-Controller Pro",
   Category: "SJ-Controller Pro",
-  Version: "2.2.5.0",
-  Description: "OBS 33 · ATEM · SunjooAn v2.2.5",
+  Version: "2.2.6.0",
+  Description: "OBS 33 · ATEM · SunjooAn v2.2.6",
   Actions: Object.entries(entries).map(([key, Name]) => ({
     ...base,
     VisibleInActionsList: key === "combo",

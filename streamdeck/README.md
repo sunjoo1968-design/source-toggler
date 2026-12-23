@@ -1,4 +1,12 @@
-# SJ-Controller Pro 2.2.5 · SunjooAn · Windows x64 · Stream Deck 6.9+ · OBS 33
+# SJ-Controller Pro 2.2.6 · SunjooAn · Windows x64 · Stream Deck 6.9+ · OBS 33
+
+## SJ-Controller Pro v2.2.6
+
+SunjooAn · Windows x64 · OBS 33
+
+- SJ-DSK 토글·ON은 모든 채널의 오버레이를 통합 표시합니다. 기존 키도 누를 때마다 현재 채널을 찾아 실행합니다. 같은 이름이 여러 채널에 있으면 현재 표시 중인 채널, 그다음 목록의 첫 채널을 사용합니다. 채널 OFF·TIE·전환 효과는 채널 단위로 유지합니다.
+- 오디오 라우터 동작을 삭제합니다. 기존 키에서도 해당 단계가 제거되며 복합 키의 다른 동작은 유지합니다. 마이크 모니터와 음소거는 유지합니다. 업데이트 전에 Stream Deck 프로필을 백업하세요.
+- Media Cue 첫 항목에 재생 / 정지를 추가했습니다. 재생 중에는 정지하고 일시정지 중에는 이어서 재생합니다. 기존 재생 / 일시정지와 처음부터 키는 유지합니다.
 
 ## SJ-Controller Pro v2.2.5
 
@@ -33,7 +41,7 @@ OBS 33의 로컬 장면 모음 설정과 등록된 빠른 전환 번호를 대�
 
 Windows · Stream Deck 6.9 이상 · OBS Studio 33 용 Stream Deck 플러그인
 
-[Stream Deck 플러그인 다운로드](https://github.com/sunjoo1968-design/source-toggler/releases/download/streamdeck-pro-v2.2.5/com.sunjooan.sj-controller.streamDeckPlugin)
+[Stream Deck 플러그인 다운로드](https://github.com/sunjoo1968-design/source-toggler/releases/download/streamdeck-pro-v2.2.6/com.sunjooan.sj-controller.streamDeckPlugin)
 
 ## v2.2.3 설치 안내 · SunjooAn
 

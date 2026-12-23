@@ -9,7 +9,6 @@ const names = {
   visible: "소스 표시",
   transition: "빠른 화면 전환",
   mic: "마이크 모니터",
-  audio: "오디오 라우터",
   mute: "음소거",
   live: "LiveCG",
   dsk: "SJ-DSK",
@@ -183,6 +182,7 @@ function fold(parent, t) {
   return box;
 }
 function brief(a) {
+  if (a.type === "dsk" && ["toggle", "on"].includes(a.op)) return a.scene || "SJ-DSK";
   return (
     a.name ||
     a.source ||
@@ -209,11 +209,10 @@ function fresh(type) {
     visible: { scope: "program", sources: [""], op: "show" },
     transition: { restore: true, ms: 0 },
     mic: { mode: "toggle" },
-    audio: { bus: 0, op: "toggle", level: 80 },
     mute: { op: "toggle" },
     live: { op: "focusNext" },
     dsk: { op: "toggle", name: "DSK 1", side: "show", ms: 300 },
-    media: { op: "RESTART" },
+    media: { op: "PLAY_STOP" },
 
     wait: { ms: 500 },
   };
@@ -539,20 +538,7 @@ function controls(par, a) {
           meter.low = -50;
           meter.value = -60;
         }
-        const outputs = div(par);
-        for (const [bus, label] of ["모니터", "PA", "AUX A", "AUX B"].entries())
-          btn(
-            outputs,
-            "＋ " + label + " 음량",
-            edit(() =>
-              s.steps.push({
-                ...fresh("audio"),
-                source: a.source,
-                bus,
-                op: "volume",
-              }),
-            ),
-          );
+
       }
       field(row, "버튼 동작", a, "mode", {
         toggle: "MIC OBS ↔ MIC ROUTER",
@@ -563,43 +549,6 @@ function controls(par, a) {
       el("small", par, "독의 모니터 출력 사용 · 방송 트랙 유지");
       break;
     }
-    case "audio":
-      field(
-        row,
-        "동작",
-        a,
-        "op",
-        {
-          toggle: "토글",
-          on: "ON",
-          off: "OFF",
-          volume: "음량",
-          delta: "음량 증감",
-          preset: "프리셋 호출",
-        },
-        true,
-      );
-      if (a.op === "preset") {
-        field(row, "프리셋", a, "name", st.audio?.presets || []);
-        break;
-      }
-      src(st.audio?.inputs || inputs);
-      field(
-        row,
-        "출력",
-        a,
-        "bus",
-        { 0: "모니터", 1: "PA", 2: "AUX A", 3: "AUX B" },
-        true,
-      ).oninput = function () {
-        a.bus = +this.value;
-        change();
-      };
-      if (["volume", "delta"].includes(a.op))
-        field(row, "음량 (%)", a, "level", "number");
-      if (+a.bus)
-        check(row, "마이크 출력 허용 (하울링 주의)", a, "allowSpeaker");
-      break;
     case "mute":
       src(st.inputRows?.filter((i) => i.audio).map((i) => i.name) || inputs);
       field(row, "음소거", a, "op", { toggle: "토글", on: "ON", off: "OFF" });
@@ -636,7 +585,7 @@ function controls(par, a) {
       );
       break;
     case "dsk":
-      field(row, "채널", a, "name", st.keyers || []);
+      if (["off", "tie", "effect"].includes(a.op)) field(row, "채널", a, "name", st.keyers || []);
       field(
         row,
         "동작",
@@ -671,13 +620,14 @@ function controls(par, a) {
       }
       if (a.op === "tie") check(row, "TIE", a, "tie");
       if (["toggle", "on"].includes(a.op)) {
-        const list = st.dsk?.find((d) => d.name === a.name)?.scenes;
-        field(row, "오버레이", a, "scene", list?.length ? list : scenes);
+        const list = [...new Set((st.dsk || []).flatMap((d) => d.scenes || []))];
+        field(row, "오버레이", a, "scene", st.dsk ? list : scenes);
       }
       break;
     case "media":
       mediaPanel(par, a);
       field(row, "동작", a, "op", {
+        PLAY_STOP: "재생 / 정지",
         TOGGLE: "재생 / 일시정지",
         RESTART: "처음부터",
         PLAY: "재생",
@@ -696,6 +646,7 @@ function controls(par, a) {
 }
 
 function render() {
+  if (s.steps) s.steps = s.steps.filter(a => a.type !== "audio");
   p.obsEnabled ??= p.mode !== "atem";
   p.devices ??= [];
 
@@ -1114,7 +1065,7 @@ function render() {
     el("p", section, "현재 버튼과 장비 설정을 저장합니다. 암호는 제외합니다.");
     btn(section, "JSON 내보내기", () => {
       const a = el("a", section);
-      a.download = "SJ-Controller-Pro-2.2.5.json";
+      a.download = "SJ-Controller-Pro-2.2.6.json";
       a.href = URL.createObjectURL(
         new Blob([JSON.stringify({ version: 2, p, s }, null, 2)], {
           type: "application/json",
@@ -1133,7 +1084,7 @@ function render() {
           v.version !== 2 ||
           !Array.isArray(v.s.steps) ||
           !Array.isArray(v.p.devices) ||
-          !v.s.steps.every((a) => Object.hasOwn(names, a.type))
+          !v.s.steps.every((a) => a.type === "audio" || Object.hasOwn(names, a.type))
         )
           throw Error();
         const old = { p, s };
@@ -1158,7 +1109,7 @@ function render() {
     };
   }
   const foot = el("footer", root);
-  el("small", foot, "SunjooAn · v2.2.5");
+  el("small", foot, "SunjooAn · v2.2.6");
   el("span", foot, msg, "grow badge").id = "msg";
 
   btn(foot, "테스트", () => {
@@ -1248,6 +1199,7 @@ function start(settings, action) {
   newKey = !settings.steps && !settings.target && action.endsWith(".combo");
   expanded = null;
   s = settings;
+  if (!s.steps && action.endsWith(".audio")) s.steps = [];
   if (!s.steps) {
     const a = fresh(
       action.endsWith(".mode")
