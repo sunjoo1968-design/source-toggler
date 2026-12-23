@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Only private image sources survive a take. Layout belongs to the new PGM scene.
@@ -28,11 +29,12 @@ class PictureCache {
     {
         auto *s = obs_sceneitem_get_source(item);
         auto &items = *static_cast<Items *>(ptr);
-        if (!s || obs_source_removed(s) || obs_group_or_scene_from_source(s) ||
+        if (!s || obs_source_removed(s) ||
             obs_sceneitem_get_transition(item, true) || obs_sceneitem_get_transition(item, false) ||
-            ((obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO) &&
+            (!obs_group_or_scene_from_source(s) && (obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO) &&
              !(obs_source_get_output_flags(s) & OBS_SOURCE_DO_NOT_DUPLICATE))) {
             items.clear();
+            items.push_back(nullptr);
             return false;
         }
         items.push_back(item);
@@ -120,35 +122,99 @@ class PictureCache {
         obs_sceneitem_set_order_position(item, pos);
         return true;
     }
+    struct Pass {
+        uint64_t remaining;
+        std::unordered_set<obs_source_t *> visited;
+        std::unordered_map<obs_source_t *, Source> images;
+        size_t nodes = 0;
+    };
+
+    // Acquire children under the scene lock, then recurse and load outside it.
+    bool prepareTree(obs_source_t *src, Pass &pass, unsigned depth)
+    {
+        if (depth > 32 || ++pass.nodes > 4096) return false;
+        if (!pass.visited.insert(src).second) return true;
+        if (auto *scene = obs_group_or_scene_from_source(src)) {
+            std::vector<Source> children;
+            obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *i, void *data) {
+                auto &v = *static_cast<std::vector<Source> *>(data);
+                auto *s = obs_sceneitem_get_source(i);
+                if (s && (obs_group_or_scene_from_source(s) ||
+                          !strcmp(obs_source_get_unversioned_id(s), "image_source")))
+                    v.emplace_back(obs_source_get_ref(s), obs_source_release);
+                return v.size() <= 4096;
+            }, &children);
+            for (auto &child : children)
+                if (child && !prepareTree(child.get(), pass, depth + 1)) return false;
+        } else {
+            image(src, true, pass.remaining);
+        }
+        return true;
+    }
+
+    // PRIVATE_REFS already creates private groups, but ordinary nested scenes
+    // still point into Preview. Never edit those scenes or any public group.
+    bool freeze(obs_scene_t *view, Pass &pass, unsigned depth, bool group)
+    {
+        if (depth > 32 || ++pass.nodes > 4096 || !obs_obj_is_private(obs_scene_get_source(view)))
+            return false;
+        Items items;
+        obs_scene_enum_items(view, collect, &items);
+        if (items.empty()) return true;
+        if (!items.front()) return false;
+        std::unordered_map<obs_source_t *, Source> copies;
+        std::unordered_set<obs_source_t *> groups;
+        for (auto *item : items) {
+            auto *s = obs_sceneitem_get_source(item);
+            if (auto *inner = obs_group_from_source(s)) {
+                if (groups.insert(s).second && !freeze(inner, pass, depth + 1, true)) return false;
+                continue;
+            }
+            // OBS marks scenes DO_NOT_DUPLICATE but treats them specially in Studio mode.
+            if (!obs_scene_from_source(s) && (obs_source_get_output_flags(s) & OBS_SOURCE_DO_NOT_DUPLICATE)) continue;
+            auto &copy = copies[s];
+            if (!copy) {
+                if (auto *scene = obs_scene_from_source(s)) {
+                    auto *child = obs_scene_duplicate(scene, obs_source_get_name(s), OBS_SCENE_DUP_PRIVATE_REFS);
+                    if (!child) return false;
+                    copy.reset(obs_scene_get_source(child), obs_source_release);
+                    if (!freeze(child, pass, depth + 1, false)) return false;
+                } else {
+                    const bool picture = !strcmp(obs_source_get_unversioned_id(s), "image_source");
+                    // OBS normally shares non-image inputs inside groups.
+                    if (group && !picture) continue;
+                    if (picture) {
+                        auto &png = pass.images[s];
+                        if (!png) png = image(s, false, pass.remaining);
+                        copy = png;
+                    }
+                    if (!copy) copy.reset(obs_source_duplicate(s, obs_source_get_name(s), true), obs_source_release);
+                }
+            }
+            if (!copy || !replaceItem(view, item, copy.get())) return false;
+        }
+        return true;
+    }
 public:
     obs_source_t *snapshot(obs_source_t *src, bool prepare = false)
     {
         auto *scene = obs_scene_from_source(src);
         if (!scene || obs_obj_is_private(src) || obs_source_filter_count(src)) return nullptr;
-        bool hasImage = false;
+        Pass pass{budget};
+        if (prepare) {
+            prepareTree(src, pass, 0);
+            return nullptr;
+        }
+        bool candidate = false;
         obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *i, void *data) {
             auto *s = obs_sceneitem_get_source(i);
-            return !(*static_cast<bool *>(data) = s && !strcmp(obs_source_get_unversioned_id(s), "image_source"));
-        }, &hasImage);
-        if (!hasImage) return nullptr;
-        // Capture OBS's own canvas, item order and transforms before replacing editable refs.
+            return !(*static_cast<bool *>(data) = s && (obs_group_or_scene_from_source(s) ||
+                    !strcmp(obs_source_get_unversioned_id(s), "image_source")));
+        }, &candidate);
+        if (!candidate) return nullptr;
         auto *view = obs_scene_duplicate(scene, obs_source_get_name(src), OBS_SCENE_DUP_PRIVATE_REFS);
         if (!view) return nullptr;
         Source result(obs_scene_get_source(view), obs_source_release);
-        Items items;
-        obs_scene_enum_items(view, collect, &items);
-        if (items.empty()) return nullptr;
-        std::unordered_map<obs_source_t *, Source> copies;
-        uint64_t remaining = budget;
-        for (auto *item : items) {
-            auto *s = obs_sceneitem_get_source(item);
-            if (obs_source_get_output_flags(s) & OBS_SOURCE_DO_NOT_DUPLICATE) continue;
-            auto &copy = copies[s];
-            if (!copy) copy = image(s, prepare, remaining);
-            if (prepare) continue;
-            if (!copy) copy.reset(obs_source_duplicate(s, obs_source_get_name(s), true), obs_source_release);
-            if (!copy || !replaceItem(view, item, copy.get())) return nullptr;
-        }
-        return prepare ? nullptr : obs_source_get_ref(result.get());
+        return freeze(view, pass, 0, false) ? obs_source_get_ref(result.get()) : nullptr;
     }
 };

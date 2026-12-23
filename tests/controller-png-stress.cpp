@@ -16,7 +16,11 @@
 #include <string>
 #include <mutex>
 #include <psapi.h>
-int main(){
+int main(int argc, char **argv){
+ // direct, nested, group, or shared two-level nested scene with a group
+ int mode=argc>1?atoi(argv[1]):0;
+ int runs=argc>2?atoi(argv[2]):1200;
+ bool baseline=argc>3;
  char home[MAX_PATH];GetCurrentDirectoryA(MAX_PATH,home);
  SetCurrentDirectoryW(L"C:/Program Files/obs-studio/bin/64bit");SetDllDirectoryW(L"C:/Program Files/obs-studio/bin/64bit"); assert(obs_startup("en-US",nullptr,nullptr));
  obs_audio_info ai{48000,SPEAKERS_STEREO};assert(obs_reset_audio(&ai)); obs_video_info v{}; v.graphics_module="libobs-d3d11";v.fps_num=30;v.fps_den=1;v.base_width=v.output_width=1280;v.base_height=v.output_height=720;v.output_format=VIDEO_FORMAT_NV12;v.colorspace=VIDEO_CS_709;v.range=VIDEO_RANGE_PARTIAL;v.gpu_conversion=true;
@@ -40,18 +44,31 @@ int main(){
  auto camera=obs_source_create("bench",(name+"-input").c_str(),nullptr,nullptr);
  obs_scene_add(cams[n],camera);obs_source_release(camera);}
  auto sc=cams[1];
+ auto captions=(mode==1||mode==3)?obs_scene_create("captions"):nullptr;
+ auto sub=mode==3?obs_scene_create("sub"):nullptr;
+ if(captions){
+  obs_scene_add(sc,obs_scene_get_source(captions));
+  sc=captions;
+  if(sub){
+   obs_scene_add(cams[3],obs_scene_get_source(captions));
+   obs_scene_add(sc,obs_scene_get_source(sub));
+   sc=sub;
+  }
+ }
+ if(mode>=2) sc=obs_sceneitem_group_get_scene(obs_scene_add_group(sc,"CG"));
+ assert(sc);
  for(auto file:{"01-wide.png","02-narrow.png","03-studio.png"}){
  auto d=obs_data_create();obs_data_set_string(d,"file",(dir+"/fixtures/"+file).c_str());
  auto img=obs_source_create("image_source",file,d,nullptr);assert(img);obs_data_release(d);obs_scene_add(sc,img);obs_source_release(img);}
  Sleep(300);
  auto it=obs_scene_find_source(sc,"01-wide.png");
  auto item=obs_sceneitem_get_source(it);assert(obs_source_get_width(item)>0);
- calldata_t prep{};calldata_set_string(&prep,"uuid",obs_source_get_uuid(obs_scene_get_source(sc)));
+ calldata_t prep{};calldata_set_string(&prep,"uuid",obs_source_get_uuid(obs_scene_get_source(cams[1])));
  assert(proc_handler_call(obs_source_get_proc_handler(live),"sj_prepare_png",&prep));calldata_free(&prep);
  auto outer=obs_scene_create("outer");obs_scene_add(outer,live);
  obs_scene_t *previous=nullptr;
  int order[]={0,1,2,1,3,1};
- for(int i=0;i<1200;i++){
+ for(int i=0;i<runs;i++){
  int n=order[i%6];
  bool show=(i/2)%2;
  obs_sceneitem_set_visible(it,show);
@@ -66,11 +83,19 @@ int main(){
  auto a=(obs_source_t*)calldata_ptr(&cd,"a");assert(a && calldata_bool(&cd,"frozen"));calldata_free(&cd);
  auto frozen=obs_scene_from_source(a);assert(frozen && frozen!=cams[n]);
  assert(obs_scene_find_source(frozen,("cam"+std::to_string(n)+"-input").c_str()));
- if(n==1){
- auto f=obs_scene_find_source(frozen,"01-wide.png");assert(f && obs_sceneitem_get_source(f)!=item);
+ if(n==1 || (mode==3 && n==3)){
+ auto descend=[&](const char *name){
+  auto node=obs_scene_find_source(frozen,name);assert(node);
+  frozen=obs_group_or_scene_from_source(obs_sceneitem_get_source(node));assert(frozen);
+ };
+ if(captions) descend("captions");
+ if(sub) descend("sub");
+ if(mode>=2) descend("CG");
+ assert(frozen!=sc);
+ auto f=obs_scene_find_source(frozen,"01-wide.png");assert(f && (baseline || obs_sceneitem_get_source(f)!=item));
  obs_sceneitem_set_visible(it,!show);vec2 changed{321.f,13.f};obs_sceneitem_set_pos(it,&changed);
  vec2 actual{};obs_sceneitem_get_pos(f,&actual);
- assert(obs_sceneitem_visible(f)==show && fabs(actual.x-pos.x)<0.1f && obs_sceneitem_get_order_position(f)==1);
+ assert(obs_sceneitem_visible(f)==show && fabs(actual.x-pos.x)<0.1f && obs_sceneitem_get_order_position(f)==(mode?0:1));
  }
  obs_source_release(a);if(previous)obs_scene_release(previous);previous=pgm;
  printf("TAKE %d %d %.4f\n",i,n,ms);
@@ -82,5 +107,6 @@ int main(){
  }
  obs_scene_release(previous);obs_source_remove(obs_scene_get_source(outer));obs_scene_release(outer);obs_data_release(settings);obs_source_release(live);
  for(auto c:cams){obs_source_remove(obs_scene_get_source(c));obs_scene_release(c);}
- for(int j=0;j<5;j++)obs_wait_for_destroy_queue();int left=0;obs_enum_all_sources([](void*p,obs_source_t*){++*(int*)p;return true;},&left);printf("LEFT %d\n",left);fflush(stdout);obs_shutdown();puts("PASS");
+ for(auto c:{captions,sub})if(c){obs_source_remove(obs_scene_get_source(c));obs_scene_release(c);}
+ for(int j=0;j<5;j++)obs_wait_for_destroy_queue();int left=0;obs_enum_all_sources([](void*p,obs_source_t*){++*(int*)p;return true;},&left);printf("LEFT %d\n",left);fflush(stdout);assert(left==0);obs_shutdown();puts("PASS");
 }
