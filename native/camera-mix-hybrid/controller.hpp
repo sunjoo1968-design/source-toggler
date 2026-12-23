@@ -537,6 +537,26 @@ struct Controller : QWidget {
     bool lastOk = false;
     Banks banks, wanted;
     vector<Engine> engines;
+    // Coalesce fast key bursts. Resolve the current bank only after the selection
+    // has been published. No queued task retains a scene across collection changes.
+    QTimer prepareTimer;
+    void schedulePictures() {
+        if (!prepareTimer.isSingleShot()) {
+            prepareTimer.setSingleShot(true);
+            connect(&prepareTimer, &QTimer::timeout, this, [this] {
+                if (engines.empty()) return;
+                auto &e = engines.front();
+                if (!e.wrapper || e.selected < 0 || e.selected >= int(e.inputs.size())) return;
+                auto *input = e.inputs[e.selected].input.Get();
+                if (!input || obs_source_removed(input)) return;
+                calldata_t cd{};
+                calldata_set_string(&cd, "uuid", obs_source_get_uuid(input));
+                proc_handler_call(obs_source_get_proc_handler(e.wrapper), "sj_prepare_png", &cd);
+                calldata_free(&cd);
+            });
+        }
+        prepareTimer.start(15);
+    }
     QTimer timer;
     QLabel *status = nullptr;
     QTabBar *tabs = nullptr;
@@ -1032,6 +1052,7 @@ struct Controller : QWidget {
         for (int i = 0; i < int(engines.size()); ++i)
             if (mask & (1 << i))
                 engines[i].select(k, transitionMs, useMix);
+        if (mask & 1) schedulePictures();
         paintBanks();
         return true;
     }

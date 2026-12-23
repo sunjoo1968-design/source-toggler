@@ -1,0 +1,86 @@
+// SJ-Controller / SunjooAn. SPDX-License-Identifier: GPL-2.0-or-later
+// Windows OBS 33.0.3 isolated libobs test. Build with assertions enabled,
+// MSVC /MD /std:c++20, OBS headers, obs.lib and psapi.lib. Put the release
+// sj-controller.dll in the working directory and 01-wide.png, 02-narrow.png,
+// 03-studio.png in fixtures/. Put OBS bin/64bit first on PATH.
+#ifdef NDEBUG
+#error Assertions are required for this test
+#endif
+#include <windows.h>
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <cassert>
+#include <chrono>
+#include <vector>
+#include <cstdio>
+#include <string>
+#include <mutex>
+#include <psapi.h>
+int main(){
+ char home[MAX_PATH];GetCurrentDirectoryA(MAX_PATH,home);
+ SetCurrentDirectoryW(L"C:/Program Files/obs-studio/bin/64bit");SetDllDirectoryW(L"C:/Program Files/obs-studio/bin/64bit"); assert(obs_startup("en-US",nullptr,nullptr));
+ obs_audio_info ai{48000,SPEAKERS_STEREO};assert(obs_reset_audio(&ai)); obs_video_info v{}; v.graphics_module="libobs-d3d11";v.fps_num=30;v.fps_den=1;v.base_width=v.output_width=1280;v.base_height=v.output_height=720;v.output_format=VIDEO_FORMAT_NV12;v.colorspace=VIDEO_CS_709;v.range=VIDEO_RANGE_PARTIAL;v.gpu_conversion=true;
+ assert(obs_reset_video(&v)==0);
+ obs_source_info info{};info.id="bench";info.type=OBS_SOURCE_TYPE_INPUT;info.output_flags=OBS_SOURCE_VIDEO|OBS_SOURCE_DO_NOT_DUPLICATE;
+ info.get_name=[](void*){return "Bench";};info.create=[](obs_data_t*,obs_source_t*s)->void*{return s;};info.destroy=[](void*){};
+ info.get_width=info.get_height=[](void*)->uint32_t{return 10;};info.video_render=[](void*,gs_effect_t*){};
+ obs_register_source(&info);info.id="bench2";info.output_flags=OBS_SOURCE_VIDEO;obs_register_source(&info);
+ obs_module_t*m=nullptr;
+ assert(obs_open_module(&m,"../../core/image-source/image-source.dll","../../data/obs-plugins/image-source")==0 && obs_init_module(m));
+ std::string dir(home);
+ assert(obs_open_module(&m,(dir+"/sj-controller.dll").c_str(),home)==0 && obs_init_module(m));
+ auto live=obs_source_create("camera_mix_hybrid_output","live",nullptr,nullptr);
+ assert(live && obs_obj_get_data(live));
+ auto settings=obs_source_get_settings(live);
+ obs_data_set_string(settings,"sj_cache_owner",obs_source_get_uuid(live));
+ obs_scene_t *cams[4]{};
+ for(int n=0;n<4;n++){
+ auto name="cam"+std::to_string(n);
+ cams[n]=obs_scene_create(name.c_str());
+ auto camera=obs_source_create("bench",(name+"-input").c_str(),nullptr,nullptr);
+ obs_scene_add(cams[n],camera);obs_source_release(camera);}
+ auto sc=cams[1];
+ for(auto file:{"01-wide.png","02-narrow.png","03-studio.png"}){
+ auto d=obs_data_create();obs_data_set_string(d,"file",(dir+"/fixtures/"+file).c_str());
+ auto img=obs_source_create("image_source",file,d,nullptr);assert(img);obs_data_release(d);obs_scene_add(sc,img);obs_source_release(img);}
+ Sleep(300);
+ auto it=obs_scene_find_source(sc,"01-wide.png");
+ auto item=obs_sceneitem_get_source(it);assert(obs_source_get_width(item)>0);
+ calldata_t prep{};calldata_set_string(&prep,"uuid",obs_source_get_uuid(obs_scene_get_source(sc)));
+ assert(proc_handler_call(obs_source_get_proc_handler(live),"sj_prepare_png",&prep));calldata_free(&prep);
+ auto outer=obs_scene_create("outer");obs_scene_add(outer,live);
+ obs_scene_t *previous=nullptr;
+ int order[]={0,1,2,1,3,1};
+ for(int i=0;i<1200;i++){
+ int n=order[i%6];
+ bool show=(i/2)%2;
+ obs_sceneitem_set_visible(it,show);
+ vec2 pos{float(i%123),12.f};obs_sceneitem_set_pos(it,&pos);
+ obs_data_set_string(settings,"snapshot_uuid",obs_source_get_uuid(obs_scene_get_source(cams[n])));
+ auto start=std::chrono::steady_clock::now();
+ auto pgm=obs_scene_duplicate(outer,"PGM",OBS_SCENE_DUP_PRIVATE_COPY);
+ double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+ auto pi=obs_scene_find_source(pgm,"live");assert(pi);
+ calldata_t cd{};
+ assert(proc_handler_call(obs_source_get_proc_handler(obs_sceneitem_get_source(pi)),"obs_link_state_v1",&cd));
+ auto a=(obs_source_t*)calldata_ptr(&cd,"a");assert(a && calldata_bool(&cd,"frozen"));calldata_free(&cd);
+ auto frozen=obs_scene_from_source(a);assert(frozen && frozen!=cams[n]);
+ assert(obs_scene_find_source(frozen,("cam"+std::to_string(n)+"-input").c_str()));
+ if(n==1){
+ auto f=obs_scene_find_source(frozen,"01-wide.png");assert(f && obs_sceneitem_get_source(f)!=item);
+ obs_sceneitem_set_visible(it,!show);vec2 changed{321.f,13.f};obs_sceneitem_set_pos(it,&changed);
+ vec2 actual{};obs_sceneitem_get_pos(f,&actual);
+ assert(obs_sceneitem_visible(f)==show && fabs(actual.x-pos.x)<0.1f && obs_sceneitem_get_order_position(f)==1);
+ }
+ obs_source_release(a);if(previous)obs_scene_release(previous);previous=pgm;
+ printf("TAKE %d %d %.4f\n",i,n,ms);
+ if(i%120==119){
+ obs_wait_for_destroy_queue();int count=0;obs_enum_all_sources([](void*p,obs_source_t*){++*(int*)p;return true;},&count);
+ PROCESS_MEMORY_COUNTERS_EX mem{};GetProcessMemoryInfo(GetCurrentProcess(),(PROCESS_MEMORY_COUNTERS*)&mem,sizeof(mem));
+ printf("MEM %d %d %zu\n",i+1,count,mem.PrivateUsage/1024);fflush(stdout);}
+ Sleep(10);
+ }
+ obs_scene_release(previous);obs_source_remove(obs_scene_get_source(outer));obs_scene_release(outer);obs_data_release(settings);obs_source_release(live);
+ for(auto c:cams){obs_source_remove(obs_scene_get_source(c));obs_scene_release(c);}
+ for(int j=0;j<5;j++)obs_wait_for_destroy_queue();int left=0;obs_enum_all_sources([](void*p,obs_source_t*){++*(int*)p;return true;},&left);printf("LEFT %d\n",left);fflush(stdout);obs_shutdown();puts("PASS");
+}
