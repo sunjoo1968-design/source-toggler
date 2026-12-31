@@ -1,0 +1,30 @@
+name: Publish SJ-Controller v1.3.3
+on:
+  push:
+    branches: ['release/sj-controller-v1.3.3']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'sunjoo1968-design/source-toggler'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify approved archive and publish to the source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' repos/sunjoo1968-design/source-toggler/git/blobs/5c1900c06dad00e9ef79c95cc54c164be25676a1 > SJ-Controller-v1.3.3-OBS33-win64.zip
+          echo '385ef5068e694331e102914e5bf0488457dd5b64bf79c59f1fa76ab85b5f99be  SJ-Controller-v1.3.3-OBS33-win64.zip' | sha256sum -c -
+          cat > notes.md <<'NOTES'
+          ## SJ-Controller v1.3.3
+          
+          SunjooAn · OBS Studio 33 · Windows x64
+          
+          - 자막 장면에 표시·숨김 전환을 설정해도 캐시 대상 PNG를 다시 사용할 수 있도록 개선했습니다. 전환 효과와 지속 시간, 표시 상태, 위치는 프로그램 복사본에 별도로 유지합니다.
+          - OBS 33.0.3 격리 시험에서 1080×1920 시험용 PNG 5장과 표시·숨김 페이드 각 200ms를 사용했습니다. 카메라 2 복제 구간 평균은 1.3.2에서 95.86ms(30회), 1.3.3에서 0.55ms(5,000회)였습니다. 총 10,000회 교차 전환 후 잔여 소스는 0개였습니다.
+          - 직접 배치, 그룹, 공유 중첩 장면, 전환 효과가 없는 장면도 각각 1,200회 검사했습니다. 실제 방송 자막이나 Stream Deck 키 입력부터 송출까지의 지연은 측정하지 않았습니다. 최초 로드, 필터, 캐시 한도 초과 시 추가 지연이 있을 수 있습니다.
+          - OBS를 종료하고 SJ-Manager에서 업데이트하세요. 수동 설치 시 ZIP의 plugins/sj-controller 폴더를 사용하세요. 기존 설정과 키 배정은 유지되며 SJ-Controller Pro 2.2.6은 변경하지 않았습니다.
+          NOTES
+          gh release create obs33-controller-v1.3.3 SJ-Controller-v1.3.3-OBS33-win64.zip --repo sunjoo1968-design/source-toggler --target da7aef70e95b8779c3cc80454a6461b6c1d9b293 --title 'SJ-Controller v1.3.3' --notes-file notes.md --latest=false
