@@ -30,7 +30,6 @@ class PictureCache {
         auto *s = obs_sceneitem_get_source(item);
         auto &items = *static_cast<Items *>(ptr);
         if (!s || obs_source_removed(s) ||
-            obs_sceneitem_get_transition(item, true) || obs_sceneitem_get_transition(item, false) ||
             (!obs_group_or_scene_from_source(s) && (obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO) &&
              !(obs_source_get_output_flags(s) & OBS_SOURCE_DO_NOT_DUPLICATE))) {
             items.clear();
@@ -108,6 +107,16 @@ class PictureCache {
         obs_sceneitem_defer_update_end(item);
         obs_sceneitem_force_update_transform(item);
         obs_sceneitem_set_visible(item, obs_sceneitem_visible(old));
+        // PRIVATE_REFS has already cloned both transitions into this private
+        // snapshot. Transfer their references before removing the old item.
+        // Restore initial visibility first so construction never starts a fade.
+        for (bool show : {true, false}) {
+            auto *effect = obs_sceneitem_get_transition(old, show);
+            if (effect && !obs_obj_is_private(effect)) return false;
+            obs_sceneitem_set_transition(item, show, effect);
+            obs_sceneitem_set_transition_duration(item, show,
+                obs_sceneitem_get_transition_duration(old, show));
+        }
         obs_sceneitem_select(item, obs_sceneitem_selected(old));
         obs_sceneitem_set_locked(item, obs_sceneitem_locked(old));
         auto *from = obs_sceneitem_get_private_settings(old);

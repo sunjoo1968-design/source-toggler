@@ -1,4 +1,4 @@
-param([string]$OutputDirectory,[string]$BuildDirectory)
+param([string]$OutputDirectory,[string]$BuildDirectory,[string]$StreamDeckPackage)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $native="$root/native/camera-mix-hybrid"
@@ -7,6 +7,7 @@ if(!$OutputDirectory){$OutputDirectory="$root/release"}
 $version=[regex]::Match((Get-Content "$native/CMakeLists.txt" -Raw),'set\(HYBRID_VERSION "([0-9.]+)"\)').Groups[1].Value
 if(!$version -or !(Select-String -Path "$BuildDirectory/CMakeCache.txt" -SimpleMatch 'SJ_QA:BOOL=OFF')){throw 'Release build with SJ_QA=OFF required'}
 $dll="$BuildDirectory/Release/sj-controller.dll"
+if(!(Test-Path $dll) -and (Select-String -Path "$BuildDirectory/CMakeCache.txt" -Pattern '^CMAKE_BUILD_TYPE:STRING=Release$')){$dll="$BuildDirectory/sj-controller.dll"}
 if((Get-Content "$root/README.md" -First 1) -ne "# SJ-Controller v$version"){throw 'README version mismatch'}
 foreach($file in Get-ChildItem "$native/*" -File){if($file.LastWriteTimeUtc -gt (Get-Item $dll).LastWriteTimeUtc -and $file.Extension -in '.cpp','.hpp','.txt'){throw "Rebuild after editing $file"}}
 $dir=[IO.Directory]::CreateDirectory($OutputDirectory).FullName
@@ -20,7 +21,8 @@ Copy-Item "$PSScriptRoot/Install-SJ33.ps1","$root/README.md" $stage
 Copy-Item "$native/LICENSE","$root/vendor/LICENSE-OBS","$root/vendor/LICENSE-source-switcher" "$stage/licenses"
 foreach($f in 'CMakeLists.txt','output.cpp','obs-websocket-api.h','controller.hpp','native-test.inc','picture-cache.hpp','search-popup.hpp','LICENSE'){Copy-Item "$native/$f" "$stage/source/native/camera-mix-hybrid"}
 $sd="$root/streamdeck"
-Copy-Item "$sd/com.sunjooan.sj-controller.streamDeckPlugin" $stage
+if(!$StreamDeckPackage){$StreamDeckPackage="$sd/com.sunjooan.sj-controller.streamDeckPlugin"}
+Copy-Item -LiteralPath $StreamDeckPackage -Destination "$stage/com.sunjooan.sj-controller.streamDeckPlugin"
 New-Item -ItemType Directory "$stage/source/streamdeck"|Out-Null
 Copy-Item "$sd/streamdeck.cjs","$sd/build.ps1","$sd/package.json","$sd/package-lock.json" "$stage/source/streamdeck"
 Copy-Item "$sd/com.sunjooan.sj-controller.sdPlugin" "$stage/source/streamdeck" -Recurse -Exclude '*.log'
